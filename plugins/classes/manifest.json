@@ -1,0 +1,7 @@
+{
+  "name": "Next class",
+  "description": "Your next class, its room and when to leave, read from your Schedule calendar events",
+  "icon": "🏫",
+  "version": "1.0",
+  "column": "clock"
+}

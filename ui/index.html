@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DeskHub</title>
+<!-- Load style.css and app.js with a fresh query each time, so a live reload never reuses stale cached copies -->
+<script>window.__v = Date.now(); document.write('<link rel="stylesheet" href="style.css?v=' + window.__v + '">');</script>
+</head>
+<body>
+<div class="stage">
+  <!-- Left column: clock, today, upcoming -->
+  <section class="col left">
+    <div class="clock">
+      <div class="greeting" id="greeting">Hello</div>
+      <div class="time"><span id="time">--:--</span><span class="side"><span class="ampm" id="ampm"></span><span class="sec" id="sec"></span></span></div>
+      <div class="date" id="date"></div>
+      <div class="day-progress" title="How much of the day has passed"><div id="dayBar"></div></div>
+    </div>
+    <!-- Small pills under the clock: plugins with "column": "clock" (weather, next class, deadline, now playing) -->
+    <div class="plugin-col clock-row" data-col="clock"></div>
+
+    <div class="card day">
+      <div class="card-head">
+        <h2 id="dayTitle">Today</h2>
+        <span class="pill" id="dayCount"></span>
+      </div>
+      <ul class="events" id="eventList"></ul>
+      <ul class="todos" id="todoList"></ul>
+      <form id="addForm" class="add-row" autocomplete="off">
+        <input id="addInput" placeholder="Add a task… “3pm Dentist” adds an event">
+        <button class="icon-btn accent" type="submit" title="Add"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+      </form>
+    </div>
+
+    <div class="card upcoming">
+      <div class="card-head"><h2>Upcoming</h2><span class="pill">next 14 days</span></div>
+      <div id="upcomingList"></div>
+    </div>
+    <div class="plugin-col" data-col="left"></div>
+  </section>
+
+  <!-- Right column: calendar + plugins -->
+  <section class="col right">
+    <div class="card cal">
+      <div class="cal-head">
+        <button class="icon-btn sm" id="prevMonth"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <button class="month-label" id="monthLabel" title="Jump to today"></button>
+        <button class="icon-btn sm" id="nextMonth"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+      </div>
+      <div class="cal-grid" id="calGrid"></div>
+    </div>
+    <div class="plugin-col" data-col="right"></div>
+  </section>
+</div>
+
+<!-- Dock -->
+<nav class="dock">
+  <button class="dock-btn primary" id="shortcutsBtn" title="Shortcuts">
+    <svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg>
+    <span>Shortcuts</span>
+  </button>
+  <button class="dock-btn" id="searchBtn" title="Search apps"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg></button>
+  <span class="dock-sep"></span>
+  <button class="dock-btn" id="autoBtn" title="Automations"><svg viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg></button>
+  <button class="dock-btn" id="pluginsBtn" title="Plugins"><svg viewBox="0 0 24 24"><path d="M9 3h6v4a2 2 0 104 0h2v6h-4a2 2 0 100 4h4v4H3V7h6"/></svg></button>
+  <button class="dock-btn" id="settingsBtn" title="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
+</nav>
+
+<div class="scrim" id="scrim"></div>
+
+<!-- App search: opened by the dock's search button, over a blurred background -->
+<div class="spotlight" id="spotlight">
+  <div class="quick" id="quick">
+    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
+    <input id="quickInput" placeholder="Search apps and shortcuts…" autocomplete="off" spellcheck="false">
+    <span class="quick-esc">Esc</span>
+    <div class="quick-results" id="quickResults"></div>
+  </div>
+</div>
+
+<!-- Quick add: opened from anywhere with the quick-add hotkey (Ctrl+Shift+T) -->
+<div class="spotlight" id="quickAdd">
+  <form class="quick" id="qaForm" autocomplete="off">
+    <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    <input id="qaInput" placeholder="Add a task… “lab report due Friday”, “3pm dentist tomorrow”" spellcheck="false">
+    <span class="quick-esc">Enter</span>
+    <div class="quick-results qa-preview" id="qaPreview"></div>
+  </form>
+</div>
+
+<!-- Shortcuts launcher -->
+<section class="launcher" id="shortcutsSheet">
+  <div class="launcher-top">
+    <input class="search" id="shortcutSearch" placeholder="Search shortcuts — Enter opens the first match">
+    <div class="chips" id="groupChips"></div>
+    <div class="sheet-actions">
+      <button class="text-btn" id="openShortcutFolder" title="Make subfolders here to group shortcuts">Folder</button>
+      <button class="text-btn" id="editShortcutsBtn">Edit pinned</button>
+      <button class="icon-btn sm" data-close><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+    </div>
+  </div>
+  <div class="launcher-body" id="scBody"></div>
+</section>
+
+<!-- Side panels -->
+<section class="panel" id="autoSheet">
+  <div class="sheet-head"><h3>Automations</h3>
+    <div class="sheet-actions"><button class="text-btn" id="newAutoBtn">+ New</button>
+    <button class="icon-btn sm" data-close><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button></div></div>
+  <div id="autoList" class="list"></div>
+</section>
+
+<section class="panel" id="pluginsSheet">
+  <div class="sheet-head"><h3>Plugins</h3>
+    <div class="sheet-actions"><button class="text-btn" id="openPluginsFolder">Open folder</button>
+    <button class="icon-btn sm" data-close><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button></div></div>
+  <p class="hint">Drop a plugin folder into <code>plugins/</code> or edit one. DeskHub reloads it live.</p>
+  <div id="pluginList" class="list"></div>
+</section>
+
+<section class="panel" id="settingsSheet">
+  <div class="sheet-head"><h3>Settings</h3>
+    <button class="icon-btn sm" data-close><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button></div>
+  <div class="list" id="settingsList"></div>
+</section>
+
+<div class="modal" id="modal"><div class="modal-card" id="modalCard"></div></div>
+<div class="toasts" id="toasts"></div>
+<script>document.write('<script src="app.js?v=' + window.__v + '"><\/script>');</script>
+</body>
+</html>

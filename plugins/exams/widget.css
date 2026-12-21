@@ -1,0 +1,5 @@
+.plugin-card[data-plugin="exams"] { order: 3; }
+.ex-name { font-weight: 600; }
+.ex-when { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ex-when.soon { color: var(--accent); font-weight: 600; }
+.ex-when.urgent { color: var(--danger); font-weight: 600; }

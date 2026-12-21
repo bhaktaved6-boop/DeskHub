@@ -1,0 +1,7 @@
+{
+  "name": "Subscriptions",
+  "description": "Renewal dates and prices, a monthly total, and a reminder a few days before each charge",
+  "icon": "💳",
+  "version": "1.0",
+  "column": "right"
+}

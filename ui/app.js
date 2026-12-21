@@ -1,0 +1,1278 @@
+/* DeskHub front end. Talks to Python through window.pywebview.api. */
+(() => {
+  "use strict";
+
+  // ---------------------------------------------------------------- helpers
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const uid = () => Math.random().toString(36).slice(2, 10);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const pad = (n) => String(n).padStart(2, "0");
+  const keyOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const fromKey = (k) => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); };
+  const todayKey = () => keyOf(new Date());
+  const addDays = (k, n) => { const d = fromKey(k); d.setDate(d.getDate() + n); return keyOf(d); };
+  const shortDate = (k) => fromKey(k).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const ICON = {
+    check: '<svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>',
+    x: '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>',
+    repeat: '<svg viewBox="0 0 24 24"><path d="M17 2l3 3-3 3M4 11V9a4 4 0 014-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 01-4 4H4"/></svg>',
+    play: '<svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg>',
+    plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  };
+  const ACCENTS = ["#e8a964", "#7cc4a4", "#8fb8ff", "#c49bff", "#ff8fa3", "#e6d36b"];
+  const DOW = ["M", "T", "W", "T", "F", "S", "S"]; // Python weekday(): 0 = Monday
+
+  // ---------------------------------------------------------------- bridge
+  // On Android, phone/bridge.js provides window.pywebview.api and sets DESKHUB_PHONE.
+  const PHONE = !!window.DESKHUB_PHONE;
+  const hasPy = () => !!(window.pywebview && window.pywebview.api);
+  const fallback = {
+    load_state: () => JSON.parse(localStorage.getItem("deskhub") || "{}"),
+    save_state: (s) => localStorage.setItem("deskhub", JSON.stringify(s)),
+    list_plugins: () => [],
+    shortcut_folder: () => ({ items: [] }),
+    open: (t) => { window.open(t); return { ok: true }; },
+    plugin_storage: (id) => JSON.parse(localStorage.getItem("dh-plugin-" + id) || "{}"),
+    plugin_storage_set: (id, d) => localStorage.setItem("dh-plugin-" + id, JSON.stringify(d)),
+    plugin_call: () => ({ ok: false }),
+  };
+  const api = new Proxy({}, {
+    get: (_, name) => async (...args) => {
+      if (hasPy()) return window.pywebview.api[name](...args);
+      return fallback[name] ? fallback[name](...args) : null; // plain-browser preview
+    },
+  });
+
+  // ---------------------------------------------------------------- state
+  let state;
+  const defaults = () => ({
+    version: 1,
+    settings: { accent: ACCENTS[0], glass: 0.55, h24: false, showSeconds: true, carryOver: true, windowsNotifications: true, collectDesktop: true, disabledPlugins: [] },
+    todos: {}, events: {}, routines: [],
+    shortcuts: PHONE ? [] : [
+      { id: uid(), name: "Recycle Bin", target: "shell:RecycleBinFolder", icon: "🗑️" },
+      { id: uid(), name: "Explorer", target: "explorer.exe", icon: "📁" },
+      { id: uid(), name: "Downloads", target: "%USERPROFILE%\\Downloads", icon: "⬇️" },
+      { id: uid(), name: "Settings", target: "ms-settings:", icon: "⚙️" },
+    ],
+    automations: [{
+      id: uid(), name: "Morning kickoff", enabled: false,
+      trigger: { type: "daily", time: "08:30", days: [0, 1, 2, 3, 4] },
+      actions: [{ type: "notify", value: "Good morning! Take a look at today's plan." }, { type: "todo", value: "Review today's plan" }],
+    }],
+  });
+  let saveTimer;
+  const save = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => api.save_state(state), 250); };
+
+  let selected = todayKey();
+  let viewMonth = new Date(); viewMonth.setDate(1);
+  let lastToday = todayKey();
+  let editingShortcuts = false;
+  let hotkey = null;
+  let raised = false;
+  let quickHotkey = null;
+  let folderItems = [];
+  let activeGroup = "All";
+
+  // Plugins that show tasks/events listen with ctx.on("dh:data", fn) to redraw when those change.
+  let dataPing = null;
+  const pingPlugins = () => {
+    clearTimeout(dataPing);
+    dataPing = setTimeout(() => {
+      for (const arr of Object.values(listeners)) for (const l of arr) if (l.event === "dh:data") { try { l.fn(); } catch (e) { console.error(e); } }
+    }, 50);
+  };
+  const renderAll = () => { renderCalendar(); renderDay(); renderUpcoming(); pingPlugins(); };
+
+  // ---------------------------------------------------------------- clock
+  function tickClock() {
+    const now = new Date();
+    const s = state.settings;
+    let h = now.getHours(), ampm = "";
+    if (!s.h24) { ampm = h >= 12 ? "PM" : "AM"; h = h % 12 || 12; }
+    $("#time").textContent = `${s.h24 ? pad(h) : h}:${pad(now.getMinutes())}`;
+    $("#sec").textContent = s.showSeconds ? pad(now.getSeconds()) : "";
+    $("#ampm").textContent = ampm;
+    $("#date").textContent = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+    const hr = now.getHours();
+    $("#greeting").textContent = hr < 5 ? "Burning the midnight oil" : hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : hr < 22 ? "Good evening" : "Good night";
+    $("#dayBar").style.width = `${((hr * 60 + now.getMinutes()) / 1440) * 100}%`;
+    const tk = keyOf(now);
+    if (tk !== lastToday) { // midnight rollover
+      if (selected === lastToday) selected = tk;
+      lastToday = tk;
+      ensureToday(); renderAll();
+    }
+  }
+
+  // ---------------------------------------------------------------- todos
+  function ensureToday() {
+    const t = todayKey();
+    const list = (state.todos[t] = state.todos[t] || []);
+    if (state.settings.carryOver) {
+      for (const [k, items] of Object.entries(state.todos)) {
+        if (k >= t) continue;
+        const keep = [];
+        for (const it of items) {
+          if (!it.done && !it.routine) list.push({ ...it, carried: true, from: it.from || k });
+          else keep.push(it);
+        }
+        if (keep.length) state.todos[k] = keep; else delete state.todos[k];
+      }
+    }
+    for (const r of state.routines) {
+      if (!list.some((it) => it.routine === r.id)) list.push({ id: uid(), text: r.text, done: false, routine: r.id });
+    }
+    save();
+  }
+
+  function addTodo(text, date = selected) {
+    text = String(text || "").trim();
+    if (!text) return;
+    (state.todos[date] = state.todos[date] || []).push({ id: uid(), text, done: false });
+    save(); renderAll();
+  }
+
+  function parseEvent(text) {
+    let m = text.match(/^(\d{1,2}):(\d{2})\s*(am|pm)?\s+(.+)$/i), h, min, ap, name;
+    if (m) [, h, min, ap, name] = m;
+    else {
+      m = text.match(/^(\d{1,2})\s*(am|pm)\s+(.+)$/i);
+      if (!m) return null;
+      [, h, ap, name] = m; min = "00";
+    }
+    h = Number(h);
+    if (ap) { ap = ap.toLowerCase(); if (ap === "pm" && h < 12) h += 12; if (ap === "am" && h === 12) h = 0; }
+    if (h > 23 || Number(min) > 59) return null;
+    return { time: `${pad(h)}:${min}`, text: name.trim() };
+  }
+
+  // Quick add: "lab report due Friday", "3pm dentist tomorrow", "pay tuition jan 5", "call mom in 3 days".
+  // A time makes it an event; a date without a time makes it a task due that day; neither: a task for today.
+  function parseQuickAdd(raw) {
+    let s = " " + String(raw || "").trim() + " ";
+    const base = new Date(); base.setHours(0, 0, 0, 0);
+    const shift = (n) => { const d = new Date(base); d.setDate(d.getDate() + n); return d; };
+    const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+    let date = null, time = null, due = /\b(due|by|before)\b/i.test(s);
+    const take = (re, fn) => { const m = s.match(re); if (!m) return false; const r = fn(m); if (r === false) return false; s = s.replace(m[0], " "); return true; };
+
+    take(/\s(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm|a|p)\b/i, (m) => {
+      let h = Number(m[1]); const ap = m[3][0].toLowerCase();
+      if (h > 12) return false;
+      if (ap === "p" && h < 12) h += 12; if (ap === "a" && h === 12) h = 0;
+      time = `${pad(h)}:${m[2] || "00"}`;
+    }) || take(/\s(?:at\s+)?(\d{1,2}):(\d{2})\b/, (m) => {
+      if (Number(m[1]) > 23 || Number(m[2]) > 59) return false;
+      time = `${pad(Number(m[1]))}:${m[2]}`;
+    }) || take(/\s(noon)\b/i, () => { time = "12:00"; });
+
+    take(/\s(today|tonight)\b/i, () => { date = shift(0); }) ||
+    take(/\s(tomorrow|tmrw|tmr)\b/i, () => { date = shift(1); }) ||
+    take(/\sin\s+(\d{1,3})\s+(day|days|week|weeks)\b/i, (m) => { date = shift(Number(m[1]) * (/week/i.test(m[2]) ? 7 : 1)); }) ||
+    take(/\snext\s+week\b/i, () => { date = shift(7); }) ||
+    take(/\s(?:(next|this)\s+)?(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(?:day|nesday|urday|sday)?\b/i, (m) => {
+      const want = DAYS.indexOf(m[2].slice(0, 3).toLowerCase());
+      date = shift((want - base.getDay() + 7) % 7 || 7); // the coming one, never today
+    }) ||
+    take(/\s(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/i, (m) => {
+      const d = new Date(base.getFullYear(), MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()), Number(m[2]));
+      if (d < base) d.setFullYear(d.getFullYear() + 1);
+      date = d;
+    }) ||
+    take(/\s(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/, (m) => {
+      const y = m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : base.getFullYear();
+      const d = new Date(y, Number(m[1]) - 1, Number(m[2]));
+      if (!m[3] && d < base) d.setFullYear(d.getFullYear() + 1);
+      date = d;
+    });
+
+    let text = s.replace(/\s(due|by|before|on|at)\s*(?=\s|$)/gi, " ").replace(/\s+/g, " ").trim().replace(/[,;:\-]+$/, "").trim();
+    if (!text) return null;
+    text = text[0].toUpperCase() + text.slice(1);
+    const key = keyOf(date || base);
+    if (time) return { kind: "event", text, date: key, time };
+    return { kind: "task", text, due: date ? key : null, date: key, hasDue: !!date || due };
+  }
+  function previewQuickAdd() {
+    const p = parseQuickAdd($("#qaInput").value), box = $("#qaPreview");
+    if (!p) { box.classList.remove("show"); return; }
+    const d = new Date(p.date + "T00:00");
+    const rel = p.date === todayKey() ? "Today" : p.date === keyOf(new Date(Date.now() + 864e5)) ? "Tomorrow" : d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+    const when = p.kind === "event" ? `${rel}, ${fmtTime(p.time)}` : p.due ? `Due ${rel}` : "Today";
+    box.innerHTML = `<span class="qa-kind">${p.kind === "event" ? "Event" : "Task"}</span><span>${esc(p.text)}</span><span class="qa-when">${esc(when)}</span>`;
+    box.classList.add("show");
+  }
+  function openQuickAdd() {
+    closeSheets(); closeSpotlight();
+    $("#qaInput").value = ""; previewQuickAdd();
+    $("#quickAdd").classList.add("open");
+    setTimeout(() => $("#qaInput").focus({ preventScroll: true }), 60);
+  }
+  function closeQuickAdd() {
+    if (!$("#quickAdd").classList.contains("open")) return;
+    $("#quickAdd").classList.remove("open");
+    $("#qaInput").blur();
+    if (raised) { raised = false; api.lower_window(); }
+  }
+  function submitQuickAdd() {
+    const p = parseQuickAdd($("#qaInput").value);
+    if (!p) return;
+    if (p.kind === "event") {
+      (state.events[p.date] = state.events[p.date] || []).push({ id: uid(), text: p.text, time: p.time });
+    } else {
+      (state.todos[p.date] = state.todos[p.date] || []).push({ id: uid(), text: p.text, done: false, due: p.due });
+    }
+    save(); renderAll();
+    toast(`Added ${p.kind}: ${p.text}`);
+    closeQuickAdd();
+  }
+
+  const fmtTime = (t) => {
+    if (!t) return "All day";
+    if (state.settings.h24) return t;
+    const [h, m] = t.split(":").map(Number);
+    return `${h % 12 || 12}:${pad(m)} ${h >= 12 ? "PM" : "AM"}`;
+  };
+
+  // ---------------------------------------------------------------- inbox (Claude, scripts, automations)
+  function applyInbox(d) {
+    const src = d.source || "claude";
+    const t0 = todayKey();
+    let added = 0, updated = 0, removed = 0;
+    const locate = (bucket, extId) => {
+      for (const [k, items] of Object.entries(bucket)) {
+        const i = items.findIndex((x) => x.extId === extId);
+        if (i >= 0) return [k, i];
+      }
+      return null;
+    };
+    for (const t of d.tasks || []) {
+      if (!t || !t.text) continue;
+      const due = t.due || null;
+      const date = !due || due < t0 ? t0 : due;
+      const extId = t.id ? String(t.id) : null;
+      const found = extId && locate(state.todos, extId);
+      if (found) {
+        const [k, i] = found;
+        const old = state.todos[k].splice(i, 1)[0];
+        const target = due && due >= t0 ? due : k;
+        const next = { ...old, text: t.text, due, notes: t.notes ?? old.notes };
+        if (t.done !== undefined) next.done = !!t.done;
+        (state.todos[target] = state.todos[target] || []).push(next);
+        updated++;
+      } else {
+        (state.todos[date] = state.todos[date] || []).push({ id: uid(), extId, text: t.text, done: !!t.done, due, notes: t.notes, source: src });
+        added++;
+      }
+    }
+    for (const e of d.events || []) {
+      if (!e || !e.text || !e.date) continue;
+      const extId = e.id ? String(e.id) : null;
+      const found = extId && locate(state.events, extId);
+      if (found) { const [k, i] = found; state.events[k].splice(i, 1); updated++; } else added++;
+      (state.events[e.date] = state.events[e.date] || []).push({ id: uid(), extId, text: e.text, time: e.time || "", source: src });
+    }
+    for (const id of d.remove || []) {
+      for (const bucket of [state.todos, state.events]) {
+        const f = locate(bucket, String(id));
+        if (f) { bucket[f[0]].splice(f[1], 1); removed++; }
+      }
+    }
+    if (Array.isArray(d.subscriptions)) { // handed to the Subscriptions plugin
+      for (const l of listeners["subscriptions"] || []) if (l.event === "inbox") { try { l.fn(d.subscriptions); } catch (e) { console.error(e); } }
+    }
+    save(); renderAll();
+    if (!d.quiet && (added || updated || removed)) {
+      const parts = [added && `${added} new`, updated && `${updated} updated`, removed && `${removed} removed`].filter(Boolean).join(", ");
+      toast(`${src === "claude" ? "✦ Claude" : src}: ${parts}`);
+    } else if (d.quiet && added) toast(`Added: ${d.tasks[0].text}`);
+  }
+
+  // ---------------------------------------------------------------- calendar
+  function renderCalendar() {
+    $("#monthLabel").textContent = viewMonth.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+    let html = DOW.map((d) => `<div class="cal-dow">${d}</div>`).join("");
+    const offset = (viewMonth.getDay() + 6) % 7; // Monday-first
+    const start = new Date(viewMonth); start.setDate(1 - offset);
+    const tk = todayKey();
+    for (let i = 0; i < 42; i++) {
+      const d = new Date(start); d.setDate(start.getDate() + i);
+      if (i === 35 && d.getMonth() !== viewMonth.getMonth()) break;
+      const k = keyOf(d);
+      const todos = (state.todos[k] || []).filter((t) => !t.done).length;
+      const evs = (state.events[k] || []).length;
+      const cls = ["cal-day", d.getMonth() !== viewMonth.getMonth() && "other", k === tk && "today", k === selected && "selected"].filter(Boolean).join(" ");
+      const dots = (todos ? "<i></i>" : "") + (evs ? '<i class="ev"></i>' : "");
+      html += `<button class="${cls}" data-day="${k}">${d.getDate()}${dots ? `<span class="dots">${dots}</span>` : ""}</button>`;
+    }
+    $("#calGrid").innerHTML = html;
+  }
+
+  // ---------------------------------------------------------------- day + upcoming
+  // Small badge naming where a synced item came from.
+  const srcTag = (x) => x.source === "claude" ? ' <span class="tag claude" title="Added by Claude">✦</span>'
+    : x.source === "Canvas" ? ' <span class="tag canvas" title="From Canvas">Canvas</span>' : "";
+
+  function taskTags(t) {
+    const tk = todayKey();
+    let tags = "";
+    if (t.routine) tags += '<span class="tag">↻ daily</span>';
+    if (t.due && t.due < tk && !t.done) tags += `<span class="tag overdue">overdue · ${shortDate(t.due)}</span>`;
+    else if (t.carried && !t.due && !t.done) tags += `<span class="tag">from ${shortDate(t.from || tk)}</span>`;
+    tags += srcTag(t);
+    return tags;
+  }
+
+  function renderDay() {
+    const tk = todayKey();
+    const diff = Math.round((fromKey(selected) - fromKey(tk)) / 86400000);
+    $("#dayTitle").textContent = diff === 0 ? "Today" : diff === 1 ? "Tomorrow" : diff === -1 ? "Yesterday"
+      : fromKey(selected).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+
+    const events = (state.events[selected] || []).slice().sort((a, b) => (a.time || "").localeCompare(b.time || ""));
+    $("#eventList").innerHTML = events.map((e) => `
+      <li class="event" data-id="${e.id}">
+        <span class="t">${fmtTime(e.time)}</span><span class="n">${esc(e.text)}${srcTag(e)}</span>
+        <span class="row-tools"><button class="icon-btn" data-act="del-event" title="Delete">${ICON.x}</button></span>
+      </li>`).join("");
+
+    const todos = state.todos[selected] || [];
+    const done = todos.filter((t) => t.done).length;
+    $("#dayCount").textContent = todos.length ? `${done}/${todos.length} done` : events.length ? `${events.length} event${events.length > 1 ? "s" : ""}` : "";
+    const sorted = [...todos.filter((t) => !t.done), ...todos.filter((t) => t.done)];
+    $("#todoList").innerHTML = sorted.length || events.length ? sorted.map((t) => `
+      <li class="todo ${t.done ? "done" : ""}" data-id="${t.id}" ${t.notes ? `title="${esc(t.notes)}"` : ""}>
+        <button class="check" data-act="toggle">${ICON.check}</button>
+        <span class="txt">${esc(t.text)}${taskTags(t)}</span>
+        <span class="row-tools">
+          <button class="icon-btn ${t.routine ? "on" : ""}" data-act="repeat" title="Repeat every day">${ICON.repeat}</button>
+          <button class="icon-btn" data-act="del" title="Delete">${ICON.x}</button>
+        </span>
+      </li>`).join("") : `<li class="empty">Nothing planned. Add a task below.</li>`;
+  }
+
+  function renderUpcoming() {
+    const tk = todayKey();
+    let html = "";
+    for (let i = 1; i <= 14; i++) {
+      const k = addDays(tk, i);
+      const evs = (state.events[k] || []).slice().sort((a, b) => (a.time || "").localeCompare(b.time || ""));
+      const tasks = (state.todos[k] || []).filter((t) => !t.done && !t.routine);
+      if (!evs.length && !tasks.length) continue;
+      const label = i === 1 ? "Tomorrow" : fromKey(k).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+      html += `<div class="up-day"><div class="up-date" data-day="${k}">${label}</div>
+        ${evs.map((e) => `<div class="up-item"><span class="k ev">${fmtTime(e.time)}</span><span>${esc(e.text)}</span></div>`).join("")}
+        ${tasks.map((t) => `<div class="up-item"><span class="k">${t.due ? "due" : "task"}</span><span>${esc(t.text)}${srcTag(t)}</span></div>`).join("")}
+      </div>`;
+    }
+    const later = [];
+    for (let i = 15; i <= 60; i++) {
+      const k = addDays(tk, i);
+      for (const t of state.todos[k] || []) if (!t.done && t.due) later.push([k, t]);
+    }
+    if (later.length) {
+      html += `<div class="up-day"><div class="up-date">Due later</div>
+        ${later.map(([k, t]) => `<div class="up-item" data-day="${k}" style="cursor:pointer"><span class="k">${shortDate(k)}</span><span>${esc(t.text)}${srcTag(t)}</span></div>`).join("")}
+      </div>`;
+    }
+    $("#upcomingList").innerHTML = html || `<div class="empty">Nothing coming up.</div>`;
+  }
+
+  function onDayClick(e) {
+    const btn = e.target.closest("[data-act]");
+    if (!btn) return;
+    const id = btn.closest("[data-id]").dataset.id;
+    const list = state.todos[selected] || [];
+    const t = list.find((x) => x.id === id);
+    switch (btn.dataset.act) {
+      case "toggle": t.done = !t.done; break;
+      case "del": state.todos[selected] = list.filter((x) => x.id !== id); break;
+      case "repeat":
+        if (t.routine) { state.routines = state.routines.filter((r) => r.id !== t.routine); delete t.routine; toast("No longer repeats daily"); }
+        else { const r = { id: uid(), text: t.text }; state.routines.push(r); t.routine = r.id; toast("Will be added every day"); }
+        break;
+      case "del-event": state.events[selected] = (state.events[selected] || []).filter((x) => x.id !== id); break;
+    }
+    save(); renderAll();
+  }
+
+  const selectDay = (k) => {
+    selected = k;
+    const d = fromKey(k);
+    if (d.getMonth() !== viewMonth.getMonth() || d.getFullYear() !== viewMonth.getFullYear()) viewMonth = new Date(d.getFullYear(), d.getMonth(), 1);
+    renderAll();
+  };
+
+  // ---------------------------------------------------------------- toasts
+  function toast(text, error = false) {
+    const el = document.createElement("div");
+    el.className = "toast" + (error ? " error" : "");
+    el.textContent = text;
+    $("#toasts").appendChild(el);
+    setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 300); }, 4000);
+  }
+
+  // ---------------------------------------------------------------- overlays
+  function openSheet(id) {
+    $$(".launcher.open, .panel.open").forEach((s) => s.classList.remove("open"));
+    $("#" + id).classList.add("open");
+    $("#scrim").classList.add("show");
+  }
+  function closeSheets() {
+    $$(".launcher.open, .panel.open").forEach((s) => s.classList.remove("open"));
+    $("#scrim").classList.remove("show");
+    editingShortcuts = false;
+    $("#scBody").classList.remove("editing");
+    $("#editShortcutsBtn").textContent = "Edit pinned";
+    if (raised) { raised = false; api.lower_window(); }
+  }
+  // Native <select> popups don't appear over DeskHub's desktop-level window,
+  // so every <select> in a modal is replaced by an in-page dropdown. The real
+  // <select> stays (hidden) and still fires "change", so existing code works.
+  const closeDropdowns = () => $$(".dd.open").forEach((d) => d.classList.remove("open"));
+  function enhanceSelects(root) {
+    $$("select", root).forEach((sel) => {
+      if (sel.dataset.enhanced) return;
+      sel.dataset.enhanced = "1";
+      const wrap = document.createElement("div");
+      wrap.className = "dd" + (sel.classList.contains("st") ? " dd-st" : "");
+      sel.parentNode.insertBefore(wrap, sel);
+      wrap.appendChild(sel);
+      sel.style.display = "none";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "dd-btn";
+      const menu = document.createElement("div");
+      menu.className = "dd-menu";
+      wrap.append(btn, menu);
+      const sync = () => {
+        const o = sel.options[sel.selectedIndex];
+        btn.innerHTML = `<span>${esc(o ? o.text : "Choose…")}</span><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>`;
+      };
+      sync();
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const wasOpen = wrap.classList.contains("open");
+        closeDropdowns();
+        if (wasOpen || !sel.options.length) return;
+        menu.innerHTML = [...sel.options].map((o, i) =>
+          `<button type="button" class="dd-opt ${i === sel.selectedIndex ? "on" : ""}" data-i="${i}">${esc(o.text)}</button>`).join("");
+        wrap.classList.add("open");
+        const r = btn.getBoundingClientRect();
+        menu.style.left = `${r.left}px`;
+        menu.style.minWidth = `${r.width}px`;
+        const h = menu.offsetHeight;
+        menu.style.top = `${r.bottom + h + 8 > window.innerHeight ? r.top - h - 4 : r.bottom + 4}px`;
+      };
+      menu.onclick = (e) => {
+        const b = e.target.closest(".dd-opt");
+        if (!b) return;
+        e.stopPropagation();
+        sel.selectedIndex = Number(b.dataset.i);
+        sync();
+        wrap.classList.remove("open");
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+    });
+  }
+
+  function openModal(html, bind) {
+    $("#modalCard").innerHTML = html;
+    $("#modal").classList.add("show");
+    bind($("#modalCard"));
+    enhanceSelects($("#modalCard"));
+    const first = $("#modalCard input");
+    if (first) setTimeout(() => first.focus(), 50);
+  }
+  const closeModal = () => $("#modal").classList.remove("show");
+
+  // ---------------------------------------------------------------- shortcuts
+  const letter = (name) => `<span class="ic letter">${esc((name || "?")[0].toUpperCase())}</span>`;
+
+  // Fuzzy match for shortcut names: "wuwa" → Wuthering Waves, "hsr" → Honkai Star Rail, "solid" → SOLIDWORKS.
+  // Returns 0 for no match, higher is better.
+  function fuzzy(name, q) {
+    q = q.toLowerCase().replace(/\s+/g, "");
+    if (!q) return 1;
+    const n = String(name || "").toLowerCase();
+    const words = n.split(/[^a-z0-9]+/).filter(Boolean);
+    const flat = words.join("");
+    if (flat.startsWith(q)) return 100;
+    const chunks = (rest, wi) => { // rest is consecutive prefixes of words, in order
+      if (!rest) return true;
+      for (let i = wi; i < words.length; i++) {
+        for (let len = Math.min(rest.length, words[i].length); len > 0; len--) {
+          if (words[i].startsWith(rest.slice(0, len)) && chunks(rest.slice(len), i + 1)) return true;
+        }
+      }
+      return false;
+    };
+    if (q.length >= 2 && chunks(q, 0)) return 90 - words.length;
+    const at = flat.indexOf(q);
+    if (at >= 0) return 70 - Math.min(at, 30);
+    let i = 0;
+    for (const ch of flat) if (ch === q[i]) i++;
+    return i === q.length && q.length >= 3 ? 30 : 0;
+  }
+
+  function allLaunchables() {
+    return [
+      ...(PHONE ? [] : state.shortcuts).map((s) => ({ name: s.name, target: s.target, img: s.img, icon: s.icon, pinned: true })), // phone favorites are apps already listed
+      ...folderItems.map((i) => ({ name: i.name, target: i.path, img: i.img })),
+    ];
+  }
+
+  // Quick launcher in the dock
+  let quickSel = 0, quickHits = [];
+  function renderQuick() {
+    const q = $("#quickInput").value.trim();
+    const box = $("#quickResults");
+    if (!q) { quickHits = []; box.classList.remove("show"); return; }
+    quickHits = allLaunchables()
+      .map((it) => ({ it, s: fuzzy(it.name, q) }))
+      .filter((x) => x.s > 0)
+      .sort((a, b) => b.s - a.s || a.it.name.length - b.it.name.length)
+      .slice(0, 6).map((x) => x.it);
+    // Phone: nothing matches, so offer a web search in the default browser instead.
+    if (PHONE && !quickHits.length) quickHits = [{ name: `Search the web for “${q}”`, target: "websearch:" + q, icon: "🌐", web: true }];
+    quickSel = Math.min(quickSel, Math.max(0, quickHits.length - 1));
+    box.innerHTML = quickHits.length
+      ? quickHits.map((it, i) => `<button class="qr ${i === quickSel ? "sel" : ""}" data-i="${i}">${it.img ? `<span class="ic"><img src="${esc(it.img)}" alt=""></span>` : it.icon ? `<span class="ic letter">${esc(it.icon)}</span>` : letter(it.name)}<span class="nm">${esc(it.name)}</span>${i === quickSel ? '<span class="kb">Enter</span>' : ""}</button>`).join("")
+      : `<div class="qr-empty">Nothing matches “${esc(q)}”</div>`;
+    box.classList.add("show");
+  }
+  function openSpotlight() {
+    closeSheets();
+    $("#quickInput").value = ""; quickSel = 0; renderQuick();
+    $("#spotlight").classList.add("open");
+    if (PHONE) $("#quickInput").focus({ preventScroll: true }); // inside the tap, so Android shows the keyboard
+    else setTimeout(() => $("#quickInput").focus({ preventScroll: true }), 60);
+  }
+  function closeSpotlight() {
+    $("#spotlight").classList.remove("open");
+    $("#quickInput").blur();
+  }
+  async function launchQuick(i) {
+    const it = quickHits[i];
+    if (!it) return;
+    closeSpotlight();
+    const r = await api.open(it.target);
+    if (r && r.ok === false) toast(`Couldn't open ${it.web ? "the browser" : it.name}: ${r.error}`, true);
+    else if (!it.web) toast(`Opening ${it.name}`);
+  }
+  function pinnedIcon(s) {
+    if (s.img) return `<span class="ic"><img src="${esc(s.img)}" alt=""></span>`;
+    if (s.icon) return `<span class="ic letter">${esc(s.icon)}</span>`;
+    if (/^https?:\/\//i.test(s.target)) {
+      try { return `<span class="ic"><img src="${new URL(s.target).origin}/favicon.ico" alt="" onerror="this.parentNode.outerHTML='${letter(s.name).replace(/"/g, "&quot;")}'"></span>`; } catch {}
+    }
+    return letter(s.name);
+  }
+  async function loadFolder() {
+    const r = await api.shortcut_folder();
+    folderItems = (r && r.items) || [];
+    if ($("#shortcutsSheet").classList.contains("open")) renderShortcuts();
+  }
+  // Phone: a plain app drawer. One A–Z grid of every app; chips filter by group;
+  // favorites (pinned with a long-press) sit on top; no match offers a web search.
+  function renderAppDrawer() {
+    const q = $("#shortcutSearch").value.trim().toLowerCase();
+    const groups = [...new Set(folderItems.map((i) => i.group))].filter((g) => g !== "Apps").sort((a, b) => a.localeCompare(b));
+    const chipNames = ["All", ...groups];
+    if (!chipNames.includes(activeGroup)) activeGroup = "All";
+    $("#groupChips").innerHTML = groups.length ? chipNames.map((g) => `<button class="chip ${g === activeGroup ? "on" : ""}" data-group="${esc(g)}">${esc(g)}</button>`).join("") : "";
+    const tile = (i) => `<button class="sc" data-path="${esc(i.path)}">${i.img ? `<span class="ic"><img src="${i.img}" alt=""></span>` : letter(i.name)}<span class="nm">${esc(i.name)}</span></button>`;
+    let items = folderItems.filter((i) => activeGroup === "All" || i.group === activeGroup);
+    let html = "";
+    if (q) {
+      items = items.map((i) => ({ i, s: fuzzy(i.name, q) })).filter((x) => x.s > 0)
+        .sort((a, b) => b.s - a.s || a.i.name.localeCompare(b.i.name)).map((x) => x.i);
+    } else {
+      items = items.slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+      const favs = activeGroup === "All" ? state.shortcuts.map((s) => folderItems.find((i) => i.path === s.target)).filter(Boolean) : [];
+      if (favs.length) html += `<div class="sc-grid favs">${favs.map(tile).join("")}</div><div class="sc-divider"></div>`;
+    }
+    html += items.length ? `<div class="sc-grid">${items.map(tile).join("")}</div>`
+      : q ? `<button class="sc-web" data-web="${esc(q)}">🌐 Search the web for “${esc(q)}”</button>` : `<div class="sc-empty">No apps here yet.</div>`;
+    $("#scBody").innerHTML = html;
+    const first = $("#scBody .sc, #scBody .sc-web");
+    if (first && q) first.classList.add("first");
+  }
+  function renderShortcuts() {
+    if (PHONE) return renderAppDrawer();
+    const q = $("#shortcutSearch").value.trim().toLowerCase();
+    const match = (name, target) => !q || fuzzy(name, q) > 0 || (target || "").toLowerCase().includes(q);
+    // New arrivals (loose files) first, then folders alphabetically.
+    const groups = [...new Set(folderItems.map((i) => i.group))]
+      .sort((a, b) => (b === "Desktop") - (a === "Desktop") || a.localeCompare(b));
+    const label = (g) => (g === "Desktop" ? "New" : g);
+    const chipNames = ["All", "Pinned", ...groups];
+    if (!chipNames.includes(activeGroup)) activeGroup = "All";
+    $("#groupChips").innerHTML = chipNames.length > 3 || groups.length > 1
+      ? chipNames.map((g) => `<button class="chip ${g === activeGroup ? "on" : ""}" data-group="${esc(g)}">${esc(label(g))}</button>`).join("")
+      : "";
+
+    let html = "";
+    const showPinned = activeGroup === "All" || activeGroup === "Pinned";
+    const pinned = state.shortcuts.filter((s) => match(s.name, s.target));
+    if (showPinned && (pinned.length || !q)) {
+      html += `<div class="sc-section">Pinned</div><div class="sc-grid">` +
+        pinned.map((s) => `<button class="sc pinned" data-pin="${s.id}" title="${esc(s.target)}">${pinnedIcon(s)}<span class="nm">${esc(s.name)}</span></button>`).join("") +
+        (q ? "" : `<button class="sc add" data-add><span class="ic">${ICON.plus}</span><span class="nm">Add</span></button>`) + `</div>`;
+    }
+    for (const g of groups) {
+      if (activeGroup !== "All" && activeGroup !== g) continue;
+      const items = folderItems.filter((i) => i.group === g && match(i.name, i.path));
+      if (!items.length) continue;
+      html += `<div class="sc-section">${esc(label(g))}${g === "Desktop" ? " · drag into a folder in the shortcuts folder to sort" : ""}</div><div class="sc-grid">` +
+        items.map((i) => `<button class="sc" data-path="${esc(i.path)}" title="${esc(i.name)}">${i.img ? `<span class="ic"><img src="${i.img}" alt=""></span>` : letter(i.name)}<span class="nm">${esc(i.name)}</span></button>`).join("") + `</div>`;
+    }
+    $("#scBody").innerHTML = html || `<div class="sc-empty">No shortcuts match “${esc(q)}”.</div>`;
+    const first = $("#scBody .sc:not(.add)");
+    if (first && q) first.classList.add("first");
+  }
+  async function launchEl(b) {
+    let target, name;
+    if (b.dataset.pin) { const s = state.shortcuts.find((x) => x.id === b.dataset.pin); target = s.target; name = s.name; }
+    else { target = b.dataset.path; name = $(".nm", b).textContent; }
+    const r = await api.open(target);
+    if (r && r.ok === false) toast(`Couldn't open ${name}: ${r.error}`, true);
+    else { toast(`Opening ${name}`); closeSheets(); }
+  }
+  // Phone: long-press menu for an app in the drawer.
+  function appMenu(it) {
+    if (!it) return;
+    const groups = [...new Set(["Games", "School", "Apps", ...folderItems.map((i) => i.group)])];
+    openModal(`
+      <h3>${esc(it.name)}</h3>
+      <div class="field"><label>Group</label><div class="chips">${groups.map((g) => `<button class="chip ${g === it.group ? "on" : ""}" data-g="${esc(g)}">${esc(g)}</button>`).join("")}</div></div>
+      <div class="field"><label>New group</label><div class="inline"><input id="am-new" placeholder="Work"><button class="text-btn" id="am-add">Move</button></div></div>
+      <div class="modal-foot">
+        <button class="text-btn" id="am-pin">${state.shortcuts.some((s) => s.target === it.path) ? "Remove from favorites" : "Add to favorites"}</button>
+        <div><button class="text-btn" id="am-info">App info</button> <button class="btn" id="am-close">Close</button></div>
+      </div>`, (el) => {
+      const move = async (g) => { await api.set_app_group(it.path, g); closeModal(); await loadFolder(); renderShortcuts(); };
+      $$("[data-g]", el).forEach((b) => (b.onclick = () => move(b.dataset.g)));
+      $("#am-add", el).onclick = () => { const g = $("#am-new").value.trim(); if (g) move(g); };
+      $("#am-close", el).onclick = closeModal;
+      $("#am-info", el).onclick = () => { closeModal(); api.open_settings("appInfo:" + it.path); };
+      $("#am-pin", el).onclick = () => {
+        const i = state.shortcuts.findIndex((s) => s.target === it.path);
+        if (i >= 0) state.shortcuts.splice(i, 1); else state.shortcuts.push({ id: uid(), name: it.name, target: it.path, img: it.img });
+        save(); closeModal(); renderShortcuts();
+      };
+    });
+  }
+  function openLauncher() {
+    $("#shortcutSearch").value = "";
+    renderShortcuts();
+    openSheet("shortcutsSheet");
+    setTimeout(() => $("#shortcutSearch").focus(), 80);
+  }
+  function editShortcut(s) {
+    const isNew = !s;
+    s = s || { id: uid(), name: "", target: "", icon: "" };
+    openModal(`
+      <h3>${isNew ? "New pinned shortcut" : "Edit pinned shortcut"}</h3>
+      <div class="field"><label>Name</label><input id="f-name" value="${esc(s.name)}" placeholder="Spotify"></div>
+      <div class="field"><label>Opens</label>
+        <div class="inline"><input id="f-target" value="${esc(s.target)}" placeholder="App, file, folder or https:// link">
+        <button class="text-btn" id="f-file">File</button><button class="text-btn" id="f-folder">Folder</button></div>
+      </div>
+      <div class="field"><label>Icon (optional emoji, blank uses the app's icon)</label><input id="f-icon" value="${esc(s.icon || "")}" maxlength="4" placeholder="🎵"></div>
+      <div class="modal-foot">
+        ${isNew ? "<span></span>" : '<button class="text-btn danger" id="f-del">Delete</button>'}
+        <div><button class="btn" id="f-cancel">Cancel</button> <button class="btn primary" id="f-save">Save</button></div>
+      </div>`, (el) => {
+      $("#f-file", el).onclick = async () => { const p = await api.pick_file(); if (p) { $("#f-target").value = p; if (!$("#f-name").value) $("#f-name").value = p.split("\\").pop().replace(/\.(exe|lnk|url)$/i, ""); } };
+      $("#f-folder", el).onclick = async () => { const p = await api.pick_folder(); if (p) { $("#f-target").value = p; if (!$("#f-name").value) $("#f-name").value = p.split("\\").pop(); } };
+      $("#f-cancel", el).onclick = closeModal;
+      if (!isNew) $("#f-del", el).onclick = () => { state.shortcuts = state.shortcuts.filter((x) => x.id !== s.id); save(); renderShortcuts(); closeModal(); };
+      $("#f-save", el).onclick = async () => {
+        const target = $("#f-target").value.trim();
+        if (!target) return toast("Give the shortcut something to open", true);
+        if (target !== s.target || $("#f-icon").value.trim()) delete s.img;
+        Object.assign(s, { name: $("#f-name").value.trim() || target.split(/[\\/]/).pop(), target, icon: $("#f-icon").value.trim() });
+        if (isNew) state.shortcuts.push(s);
+        closeModal(); save(); renderShortcuts();
+        if (!s.icon && !s.img) { const img = await api.get_icon(target); if (img) { s.img = img; save(); renderShortcuts(); } }
+      };
+    });
+  }
+
+  // ---------------------------------------------------------------- automations
+  const ACTION_TYPES = PHONE
+    ? { open: "Open link", shortcut: "Open app", notify: "Notify", todo: "Add task", plugin: "Plugin action" }
+    : { open: "Open", shortcut: "Shortcut", notify: "Notify", todo: "Add task", command: "Run command", plugin: "Plugin action" };
+  function triggerText(t) {
+    if (t.type === "startup") return "When DeskHub starts";
+    if (t.type === "manual") return "Run with ▶";
+    if (t.type === "interval") return `Every ${t.minutes} min`;
+    const days = t.days && t.days.length < 7 ? t.days.map((d) => ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][d]).join(", ") : "Every day";
+    return `${days} at ${fmtTime(t.time || "09:00")}`;
+  }
+  function renderAutomations() {
+    const list = state.automations;
+    $("#autoList").innerHTML = list.length ? list.map((a) => `
+      <div class="row clickable" data-id="${a.id}">
+        <span class="ico">⚡</span>
+        <div class="main"><div class="title">${esc(a.name)}</div>
+          <div class="sub">${triggerText(a.trigger)} · ${a.actions.length} step${a.actions.length === 1 ? "" : "s"}${a.lastRun ? " · ran " + new Date(a.lastRun * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : ""}</div></div>
+        <button class="icon-btn" data-act="run" title="Run now">${ICON.play}</button>
+        <span class="switch ${a.enabled ? "on" : ""}" data-act="toggle"></span>
+      </div>`).join("") : `<p class="hint">No automations yet. Make one to open apps, add tasks, or remind you on a schedule.</p>`;
+  }
+  function allPluginActions() {
+    const out = [];
+    for (const p of plugins) {
+      if (!pluginEnabled(p.id)) continue;
+      for (const a of (p.actions || []).filter((x) => !x.label.startsWith("_"))) out.push({ value: `${p.id}.${a.name}`, label: `${p.name}: ${a.label}` });
+      for (const [name, def] of Object.entries(jsActions[p.id] || {})) {
+        if (!out.some((o) => o.value === `${p.id}.${name}`)) out.push({ value: `${p.id}.${name}`, label: `${p.name}: ${def.label}` });
+      }
+    }
+    return out;
+  }
+  function stepValueField(type, value) {
+    if (type === "shortcut") {
+      const opts = [...state.shortcuts.map((s) => [s.id, s.name]), ...folderItems.map((i) => [i.path, i.name])];
+      return `<select class="sv">${opts.map(([v, n]) => `<option value="${esc(v)}" ${v === value ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
+    }
+    if (type === "plugin") {
+      const acts = allPluginActions();
+      return `<select class="sv">${acts.length ? acts.map((a) => `<option value="${esc(a.value)}" ${a.value === value ? "selected" : ""}>${esc(a.label)}</option>`).join("") : "<option value=''>No plugin actions</option>"}</select>`;
+    }
+    const ph = { open: PHONE ? "https://…" : "C:\\path\\app.exe or https://…", notify: "Message", todo: "Task text", command: "e.g. powershell -c …" }[type];
+    return `<input class="sv" value="${esc(value || "")}" placeholder="${ph}">`;
+  }
+  function editAutomation(a) {
+    const isNew = !a;
+    a = a ? JSON.parse(JSON.stringify(a)) : { id: uid(), name: "", enabled: true, trigger: { type: "daily", time: "09:00", days: [0, 1, 2, 3, 4, 5, 6] }, actions: [{ type: "notify", value: "" }] };
+    a.trigger.days = a.trigger.days || [0, 1, 2, 3, 4, 5, 6];
+    const stepRow = (s, i) => `
+      <div class="step" data-i="${i}">
+        <select class="st">${Object.entries(ACTION_TYPES).map(([k, v]) => `<option value="${k}" ${k === s.type ? "selected" : ""}>${v}</option>`).join("")}</select>
+        ${stepValueField(s.type, s.value)}
+        <button class="icon-btn sm" data-rm title="Remove step">${ICON.x}</button>
+      </div>`;
+    const draw = () => {
+      const t = a.trigger;
+      openModal(`
+        <h3>${isNew ? "New automation" : "Edit automation"}</h3>
+        <div class="field"><label>Name</label><input id="a-name" value="${esc(a.name)}" placeholder="Start my workday"></div>
+        <div class="field"><label>When</label>
+          <div class="inline">
+            <select id="a-type">
+              <option value="daily" ${t.type === "daily" ? "selected" : ""}>At a time</option>
+              <option value="interval" ${t.type === "interval" ? "selected" : ""}>Repeat every…</option>
+              <option value="startup" ${t.type === "startup" ? "selected" : ""}>When DeskHub starts</option>
+              <option value="manual" ${t.type === "manual" ? "selected" : ""}>Only when I run it</option>
+            </select>
+            ${t.type === "daily" ? `<input type="time" id="a-time" value="${t.time || "09:00"}">` : ""}
+            ${t.type === "interval" ? `<input type="number" id="a-min" min="1" value="${t.minutes || 60}" title="minutes">` : ""}
+          </div>
+        </div>
+        ${t.type === "daily" ? `<div class="field"><label>Days</label><div class="days">${DOW.map((d, i) => `<button data-day="${i}" class="${t.days.includes(i) ? "on" : ""}">${d}</button>`).join("")}</div></div>` : ""}
+        <div class="field"><label>Do this</label><div id="a-steps">${a.actions.map(stepRow).join("")}</div>
+          <button class="text-btn" id="a-add">+ Add step</button></div>
+        <div class="modal-foot">
+          ${isNew ? "<span></span>" : '<button class="text-btn danger" id="a-del">Delete</button>'}
+          <div><button class="btn" id="a-cancel">Cancel</button> <button class="btn primary" id="a-save">Save</button></div>
+        </div>`, bind);
+    };
+    const collect = () => {
+      a.name = $("#a-name").value;
+      if ($("#a-time")) a.trigger.time = $("#a-time").value || "09:00";
+      if ($("#a-min")) a.trigger.minutes = Math.max(1, Number($("#a-min").value) || 60);
+      a.actions = $$("#a-steps .step").map((row) => ({ type: $(".st", row).value, value: $(".sv", row).value }));
+    };
+    const bind = (el) => {
+      $("#a-type", el).onchange = (e) => { collect(); a.trigger.type = e.target.value; draw(); };
+      $$(".days button", el).forEach((b) => b.onclick = () => {
+        const i = Number(b.dataset.day), ds = a.trigger.days;
+        a.trigger.days = ds.includes(i) ? ds.filter((x) => x !== i) : [...ds, i].sort();
+        b.classList.toggle("on");
+      });
+      $("#a-steps", el).addEventListener("change", (e) => {
+        if (e.target.classList.contains("st")) { collect(); a.actions[Number(e.target.closest(".step").dataset.i)].value = ""; draw(); }
+      });
+      $("#a-steps", el).addEventListener("click", (e) => {
+        const rm = e.target.closest("[data-rm]"); if (!rm) return;
+        collect(); a.actions.splice(Number(rm.closest(".step").dataset.i), 1); draw();
+      });
+      $("#a-add", el).onclick = () => { collect(); a.actions.push({ type: "open", value: "" }); draw(); };
+      $("#a-cancel", el).onclick = closeModal;
+      if (!isNew) $("#a-del", el).onclick = () => { state.automations = state.automations.filter((x) => x.id !== a.id); save(); renderAutomations(); closeModal(); };
+      $("#a-save", el).onclick = () => {
+        collect();
+        a.name = a.name.trim() || "Untitled automation";
+        if (a.trigger.type === "daily" && !a.trigger.days.length) return toast("Pick at least one day", true);
+        const i = state.automations.findIndex((x) => x.id === a.id);
+        if (i >= 0) state.automations[i] = a; else state.automations.push(a);
+        save(); renderAutomations(); closeModal(); toast("Automation saved");
+      };
+    };
+    draw();
+  }
+
+  // ---------------------------------------------------------------- plugins
+  let plugins = [];
+  const jsActions = {};
+  const mounted = [];
+  const listeners = {};
+  const notifyTimers = {};
+  const pluginEnabled = (id) => !state.settings.disabledPlugins.includes(id);
+
+  function makeCtx(p, el) {
+    const timers = [];
+    return {
+      el, plugin: { id: p.id, name: p.name },
+      call: async (action, args) => { const r = await api.plugin_call(p.id, action, args || {}); if (r && r.error) throw new Error(r.error); return r && r.result; },
+      storage: { get: () => api.plugin_storage(p.id), set: (d) => api.plugin_storage_set(p.id, d) },
+      toast: (t) => toast(t),
+      notify: (t) => { toast(`${p.name}: ${t}`); if (state.settings.windowsNotifications) api.notify(p.name, t); },
+      windowsNotify: (title, text) => api.notify(title, text), // always pops, whatever the notifications setting
+      platform: PHONE ? "android" : "windows",
+      // A notification at a set time, even if DeskHub is closed (phone) or busy. atMs null cancels it.
+      notifyAt: (key, atMs, text) => {
+        const k = `${p.id}:${key}`;
+        if (PHONE) return api.notify_at(k, atMs || 0, p.name, text || "");
+        clearTimeout(notifyTimers[k]);
+        if (atMs) notifyTimers[k] = setTimeout(() => { toast(`${p.name}: ${text}`); api.notify(p.name, text); }, Math.max(0, atMs - Date.now()));
+      },
+      addTodo: (t, date) => addTodo(t, date || todayKey()),
+      open: (t) => api.open(t),
+      // Read another plugin's saved data, or call its plugin.py actions.
+      peer: (pid) => ({
+        storage: () => api.plugin_storage(pid),
+        call: async (action, args) => { const r = await api.plugin_call(pid, action, args || {}); if (r && r.error) throw new Error(r.error); return r && r.result; },
+      }),
+      modal: (html, bind) => openModal(html, bind || (() => {})),
+      closeModal: () => closeModal(),
+      hide: (hidden = true) => { const c = el.closest(".plugin-card"); if (c) c.hidden = hidden; },
+      todos: (date) => JSON.parse(JSON.stringify(state.todos[date || todayKey()] || [])),
+      events: (date) => JSON.parse(JSON.stringify(state.events[date || todayKey()] || [])),
+      on: (event, fn) => (listeners[p.id] = listeners[p.id] || []).push({ event, fn }),
+      action: (name, fn, label) => ((jsActions[p.id] = jsActions[p.id] || {})[name] = { fn, label: label || name }),
+      every: (ms, fn) => { const t = setInterval(fn, ms); timers.push(t); return t; },
+      _cleanup: () => timers.forEach(clearInterval),
+    };
+  }
+
+  async function loadPlugins() {
+    for (const m of mounted) { try { m.def.destroy && m.def.destroy(m.ctx); } catch (e) { console.error(e); } m.ctx._cleanup(); }
+    mounted.length = 0;
+    for (const k of Object.keys(jsActions)) delete jsActions[k];
+    for (const k of Object.keys(listeners)) delete listeners[k];
+    $$("style[data-plugin]").forEach((s) => s.remove());
+    $$(".plugin-col").forEach((c) => (c.innerHTML = ""));
+
+    plugins = (await api.list_plugins()) || [];
+    for (const p of plugins) {
+      if (!pluginEnabled(p.id) || (!p.widget && !p.error)) continue;
+      const col = $(`.plugin-col[data-col="${esc(p.column)}"]`) || $('.plugin-col[data-col="right"]');
+      const card = document.createElement("section");
+      card.className = "card plugin-card";
+      card.dataset.plugin = p.id;
+      card.innerHTML = `<div class="plugin-head"><span>${esc(p.icon)}</span>${esc(p.name)}</div><div class="plugin-body"></div>`;
+      col.appendChild(card);
+      const body = $(".plugin-body", card);
+      if (p.error) { body.innerHTML = `<div class="plugin-error">${esc(p.error)}</div>`; continue; }
+      if (p.css) { const st = document.createElement("style"); st.dataset.plugin = p.id; st.textContent = p.css; document.head.appendChild(st); }
+      let def = null;
+      try {
+        new Function("DeskHub", p.widget)({ widget: (d) => { def = d; } });
+        if (!def) { card.remove(); continue; }
+        if (def.title === false) $(".plugin-head", card).remove();
+        const ctx = makeCtx(p, body);
+        await def.render(body, ctx);
+        mounted.push({ id: p.id, def, ctx });
+      } catch (e) {
+        body.innerHTML = `<div class="plugin-error">${esc(e.stack || e)}</div>`;
+      }
+    }
+    if ($("#pluginsSheet").classList.contains("open")) renderPluginList();
+  }
+
+  function renderPluginList() {
+    $("#pluginList").innerHTML = plugins.length ? plugins.map((p) => `
+      <div class="row" data-id="${p.id}">
+        <span class="ico">${esc(p.icon)}</span>
+        <div class="main"><div class="title">${esc(p.name)} <span class="pill">v${esc(p.version)}</span></div>
+          <div class="sub">${p.error ? "⚠ failed to load, see its card" : esc(p.description)}</div></div>
+        <span class="switch ${pluginEnabled(p.id) ? "on" : ""}" data-act="toggle"></span>
+      </div>`).join("") : `<p class="hint">No plugins found.</p>`;
+  }
+
+  // ---------------------------------------------------------------- settings
+  // ---------------------------------------------------------------- phone sync
+  async function pcSyncInfo() {
+    const ps = await api.sync_info().catch(() => null);
+    if (!ps) return toast("Phone sync isn't running. Restart DeskHub.", true);
+    openModal(`
+      <h3>Phone sync</h3>
+      <p class="hint">In DeskHub on your phone, open Settings → Sync with your PC and enter:</p>
+      <div class="field"><label>PC address</label><input readonly value="${esc((ps.addresses || []).join("  or  ") || "(no network found)")}"></div>
+      <div class="field"><label>Pairing code</label><input readonly value="${esc(ps.code)}"></div>
+      <p class="hint">Both devices need to be on the same Wi-Fi. The first time, Windows may ask whether DeskHub (Python) can use private networks: allow it. ${ps.error ? `<br><b style="color:var(--danger)">${esc(ps.error)}</b>` : ""}</p>
+      <div class="modal-foot"><span class="pl-dim" style="font-size:12px">${ps.lastSync ? "Last phone sync " + new Date(ps.lastSync * 1000).toLocaleString() : "No phone has synced yet"}</span><button class="btn primary" id="ps-ok">Done</button></div>`,
+      (el) => { $("#ps-ok", el).onclick = closeModal; });
+  }
+  async function pickIconPack() {
+    const ip = (await api.icon_packs()) || { current: "", packs: [] };
+    const row = (pkg, name, sub) => `<div class="row clickable" data-pack="${esc(pkg)}"><div class="main"><div class="title">${esc(name)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ""}</div>${pkg === ip.current ? '<span class="pl-dim">✓</span>' : ""}</div>`;
+    openModal(`
+      <h3>Icon pack</h3>
+      <div class="list">${row("", "App icons", "Each app's own icon")}${ip.packs.map((p) => row(p.pkg, p.name, p.pkg)).join("")}</div>
+      ${ip.packs.length ? "" : '<p class="hint">No icon packs found. Packs from Icon Pack Studio (or any pack made for Nova, ADW or similar launchers) show up here once installed.</p>'}
+      <div class="modal-foot"><span></span><button class="btn" id="ip-close">Close</button></div>`, (el) => {
+      $("#ip-close", el).onclick = closeModal;
+      $$("[data-pack]", el).forEach((r) => (r.onclick = async () => {
+        await api.set_icon_pack(r.dataset.pack);
+        closeModal(); toast("Updating icons…");
+        await loadFolder(); renderShortcuts(); renderSettings();
+      }));
+    });
+  }
+  async function phoneSyncSetup() {
+    const sy = (await api.sync_status()) || {};
+    openModal(`
+      <h3>Sync with your PC</h3>
+      <p class="hint">On your PC, open DeskHub → Settings → Phone sync to see these. Your phone and PC need to be on the same Wi-Fi.</p>
+      <div class="field"><label>PC address</label><input id="sy-addr" value="${esc(sy.address || "")}" placeholder="192.168.1.20" inputmode="decimal"></div>
+      <div class="field"><label>Pairing code</label><input id="sy-code" value="${esc(sy.code || "")}" placeholder="8 digits" inputmode="numeric"></div>
+      <p class="hint" id="sy-msg">${sy.error ? `⚠ ${esc(sy.error)}` : sy.lastSync ? `Last synced ${new Date(sy.lastSync).toLocaleString()}` : ""}</p>
+      <div class="modal-foot">
+        ${sy.address ? '<button class="text-btn danger" id="sy-off">Disconnect</button>' : "<span></span>"}
+        <div><button class="btn" id="sy-cancel">Close</button> <button class="btn primary" id="sy-go">Save & sync</button></div>
+      </div>`, (el) => {
+      $("#sy-cancel", el).onclick = closeModal;
+      const off = $("#sy-off", el);
+      if (off) off.onclick = async () => { await api.sync_configure("", ""); closeModal(); renderSettings(); toast("Phone sync turned off"); };
+      $("#sy-go", el).onclick = async () => {
+        $("#sy-msg").textContent = "Connecting…";
+        await api.sync_configure($("#sy-addr").value.trim(), $("#sy-code").value.trim());
+        const r = await api.sync_now();
+        if (r && r.ok) { closeModal(); toast("Synced with your PC"); renderSettings(); }
+        else $("#sy-msg").textContent = `⚠ ${(r && r.error) || "Couldn't reach your PC"}`;
+      };
+    });
+  }
+
+  // Accent that follows the wallpaper (Settings → the rainbow swatch). Python caches the color per wallpaper file.
+  async function matchWallpaper(force) {
+    if (!state.settings.accentAuto || !hasPy() || !window.pywebview.api.wallpaper_color) return;
+    let c = null;
+    try { c = await api.wallpaper_color(); } catch { return; }
+    if (c && (force || c !== state.settings.accent)) {
+      state.settings.accent = c; applySettings(); save();
+      if (!force) toast("Accent matched to your new wallpaper");
+    }
+  }
+  function applySettings() {
+    const s = state.settings;
+    document.documentElement.style.setProperty("--accent", s.accent);
+    document.documentElement.style.setProperty("--glass-a", s.glass ?? 0.55);
+  }
+  async function renderSettings() {
+    const s = state.settings;
+    if (hasPy()) {
+      s.startup = !!(await api.startup_enabled());
+      s.hideIcons = !(await api.desktop_icons());
+    }
+    const sw = (key, title, sub) => `
+      <div class="row"><div class="main"><div class="title">${title}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div>
+      <span class="switch ${s[key] ? "on" : ""}" data-key="${key}"></span></div>`;
+    const act = (key, title, sub, color) => `<div class="row clickable" data-do="${key}"><div class="main"><div class="title"${color ? ` style="color:${color}"` : ""}>${title}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div></div>`;
+    const accentRows = `
+      <div class="row"><div class="main"><div class="title">Accent color</div></div>
+        <div class="swatches"><button class="swatch auto ${s.accentAuto ? "on" : ""}" data-accent="auto" title="Match my wallpaper" style="--wp:${s.accentAuto ? s.accent : "transparent"}"></button>${ACCENTS.map((c) => `<button class="swatch ${!s.accentAuto && c === s.accent ? "on" : ""}" data-accent="${c}" style="background:${c}"></button>`).join("")}</div></div>
+      <div class="row"><div class="main"><div class="title">Glass darkness</div><div class="sub">How much of the wallpaper shows through cards</div></div>
+        <input type="range" id="glassRange" min="0.15" max="0.9" step="0.05" value="${s.glass ?? 0.55}"></div>`;
+    if (PHONE) {
+      const sy = (await api.sync_status()) || {};
+      const when = sy.lastSync ? new Date(sy.lastSync).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : null;
+      const ip = (await api.icon_packs()) || { current: "", packs: [] };
+      const ipName = (ip.packs.find((p) => p.pkg === ip.current) || {}).name;
+      $("#settingsList").innerHTML = `${accentRows}
+        ${act("iconPack", "Icon pack", ipName ? `${esc(ipName)}${ip.mapped ? ` · ${ip.mapped} icons` : ""}` : ip.packs.length ? "App icons · tap to pick a pack" : "No icon packs installed")}
+        ${act("phoneSync", "Sync with your PC", sy.address ? (sy.error ? `⚠ ${esc(sy.error)}` : when ? `Last synced ${when}` : "Not synced yet") : "Not set up. Tap to connect to DeskHub on your PC")}
+        ${act("home", "Make DeskHub your home screen", "Choose DeskHub as the default Home app")}
+        ${act("notifAccess", "Show what's playing", sy.mediaAccess ? "✓ Allowed" : "Allow notification access so DeskHub can show and control music")}
+        ${act("alarms", "Exact reminders", sy.exactAlarms ? "✓ Allowed" : "Let automations and the focus timer fire on the minute")}
+        ${sw("h24", "24-hour clock")}
+        ${sw("showSeconds", "Show seconds")}
+        ${sw("carryOver", "Carry unfinished tasks to today")}
+        ${sw("windowsNotifications", "Notifications", "Automations and plugins can post a notification")}
+        ${act("restart", "Reload DeskHub")}`;
+      $("#glassRange").oninput = (e) => { s.glass = Number(e.target.value); applySettings(); save(); };
+      return;
+    }
+    const ps = await api.sync_info().catch(() => null);
+    const phoneRow = ps ? act("phoneSync", "Phone sync", ps.error ? `⚠ ${esc(ps.error)}` : `${esc((ps.addresses || [])[0] || "this PC")} · code ${esc(ps.code)}${ps.lastSync ? " · last synced " + new Date(ps.lastSync * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : ""}`) : "";
+    $("#settingsList").innerHTML = `${phoneRow}
+      <div class="row"><div class="main"><div class="title">Accent color</div></div>
+        <div class="swatches"><button class="swatch auto ${s.accentAuto ? "on" : ""}" data-accent="auto" title="Match my wallpaper" style="--wp:${s.accentAuto ? s.accent : "transparent"}"></button>${ACCENTS.map((c) => `<button class="swatch ${!s.accentAuto && c === s.accent ? "on" : ""}" data-accent="${c}" style="background:${c}"></button>`).join("")}</div></div>
+      <div class="row"><div class="main"><div class="title">Glass darkness</div><div class="sub">How much of the wallpaper shows through cards</div></div>
+        <input type="range" id="glassRange" min="0.15" max="0.9" step="0.05" value="${s.glass ?? 0.55}"></div>
+      ${sw("startup", "Start with Windows")}
+      ${sw("collectDesktop", "Collect desktop shortcuts", "New shortcuts on the desktop move into the drawer")}
+      ${sw("hideIcons", "Hide desktop icons", "Same as desktop right-click › View › Show desktop icons")}
+      ${sw("h24", "24-hour clock")}
+      ${sw("showSeconds", "Show seconds")}
+      ${sw("carryOver", "Carry unfinished tasks to today")}
+      ${sw("windowsNotifications", "Windows notifications", "Automations and plugins can pop a system notification")}
+      <div class="row clickable" data-do="shortcuts"><div class="main"><div class="title">Open shortcuts folder</div><div class="sub">Make subfolders (Games, Work…) to group the drawer</div></div></div>
+      <div class="row clickable" data-do="restoreDesk"><div class="main"><div class="title">Put shortcuts back on the desktop</div><div class="sub">Undo the collecting (turns collecting off)</div></div></div>
+      <div class="row clickable" data-do="data"><div class="main"><div class="title">Open data folder</div><div class="sub">Tasks, events, settings, and the Claude inbox</div></div></div>
+      <div class="row clickable" data-do="restart"><div class="main"><div class="title">Restart DeskHub</div></div></div>
+      <div class="row clickable" data-do="quit"><div class="main"><div class="title" style="color:var(--danger)">Quit DeskHub</div></div></div>
+      <p class="hint" style="margin-top:6px">${hotkey ? `<code>${hotkey}</code> opens your shortcuts from anywhere.` : "No global hotkey available."}
+        ${quickHotkey ? ` <code>${quickHotkey}</code> adds a task from anywhere.` : ""}</p>`;
+    $("#glassRange").oninput = (e) => { s.glass = Number(e.target.value); applySettings(); save(); };
+  }
+
+  // ---------------------------------------------------------------- messages from Python
+  window.DeskHub = {
+    // Phone back button / Home press: close the top overlay. Returns true if something closed.
+    back() {
+      if ($(".dd.open")) { closeDropdowns(); return true; }
+      if ($("#modal").classList.contains("show")) { closeModal(); return true; }
+      if ($("#quickAdd").classList.contains("open")) { closeQuickAdd(); return true; }
+      if ($("#spotlight").classList.contains("open")) { closeSpotlight(); return true; }
+      if ($(".launcher.open, .panel.open")) { closeSheets(); return true; }
+      return false;
+    },
+    receive(msg) {
+      const { type, data } = msg;
+      if (type === "toast") toast(data.text, data.error);
+      else if (type === "inbox") applyInbox(data);
+      else if (type === "pluginsChanged") loadPlugins().then(() => toast("Plugins reloaded"));
+      else if (type === "shortcutsChanged") loadFolder();
+      else if (type === "automationRan") {
+        const a = state.automations.find((x) => x.id === data.id);
+        if (a) { a.lastRun = data.at; save(); if ($("#autoSheet").classList.contains("open")) renderAutomations(); }
+      } else if (type === "pluginAction") {
+        const act = (jsActions[data.plugin] || {})[data.action];
+        if (act) act.fn(); else toast(`Plugin action ${data.plugin}.${data.action} not found`, true);
+      } else if (type === "plugin") {
+        for (const l of listeners[data.plugin] || []) if (l.event === data.event) l.fn(data.data);
+      } else if (type === "hotkey") { raised = true; openLauncher(); }
+      else if (type === "replaceState") { // after a phone sync merged changes in
+        state.todos = data.todos || {}; state.events = data.events || {}; state.routines = data.routines || [];
+        ensureToday(); save(); renderAll();
+        if (data.pluginsChanged) loadPlugins();
+      }
+      else if (type === "quickadd") { raised = false; openQuickAdd(); raised = true; } // false first: openQuickAdd's closeSheets would lower the window
+    },
+  };
+
+  // ---------------------------------------------------------------- wiring
+  function wire() {
+    $("#prevMonth").onclick = () => { viewMonth.setMonth(viewMonth.getMonth() - 1); renderCalendar(); };
+    $("#nextMonth").onclick = () => { viewMonth.setMonth(viewMonth.getMonth() + 1); renderCalendar(); };
+    $("#monthLabel").onclick = () => selectDay(todayKey());
+    $("#calGrid").onclick = (e) => { const b = e.target.closest("[data-day]"); if (b) selectDay(b.dataset.day); };
+    $("#upcomingList").onclick = (e) => { const b = e.target.closest("[data-day]"); if (b) selectDay(b.dataset.day); };
+
+    $("#addForm").onsubmit = (e) => {
+      e.preventDefault();
+      const text = $("#addInput").value.trim();
+      if (!text) return;
+      const ev = parseEvent(text);
+      if (ev) { (state.events[selected] = state.events[selected] || []).push({ id: uid(), ...ev }); save(); renderAll(); }
+      else addTodo(text);
+      $("#addInput").value = "";
+    };
+    $("#eventList").onclick = onDayClick;
+    $("#todoList").onclick = onDayClick;
+
+    $("#shortcutsBtn").onclick = openLauncher;
+    $("#autoBtn").onclick = () => { renderAutomations(); openSheet("autoSheet"); };
+    $("#pluginsBtn").onclick = () => { renderPluginList(); openSheet("pluginsSheet"); };
+    $("#settingsBtn").onclick = async () => { await renderSettings(); openSheet("settingsSheet"); };
+    $("#scrim").onclick = closeSheets;
+    $$("[data-close]").forEach((b) => (b.onclick = closeSheets));
+    $("#modal").onclick = (e) => { closeDropdowns(); if (e.target.id === "modal") closeModal(); };
+    $("#modalCard").addEventListener("scroll", closeDropdowns);
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      if ($("#quickAdd").classList.contains("open")) closeQuickAdd();
+      else if ($("#spotlight").classList.contains("open")) closeSpotlight();
+      else if ($(".dd.open")) closeDropdowns();
+      else if ($("#modal").classList.contains("show")) closeModal(); else closeSheets();
+    });
+    window.addEventListener("blur", () => { if (raised) closeSheets(); }); // hotkey drawer: click away closes
+
+    // Fade a column's top/bottom edge only when there is more to scroll to in that direction.
+    const updateFades = () => $$(".col").forEach((c) => {
+      c.classList.toggle("fade-top", c.scrollTop > 2);
+      c.classList.toggle("fade-bottom", c.scrollTop + c.clientHeight < c.scrollHeight - 2);
+    });
+    $$(".col").forEach((c) => {
+      c.addEventListener("scroll", updateFades, { passive: true });
+      new ResizeObserver(updateFades).observe(c);
+      new MutationObserver(updateFades).observe(c, { childList: true, subtree: true });
+    });
+    window.addEventListener("resize", updateFades);
+    updateFades();
+
+    // quick launcher in the dock
+    $("#quickInput").oninput = () => { quickSel = 0; renderQuick(); };
+    $("#quickInput").onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); launchQuick(quickSel); }
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (quickHits.length) { quickSel = (quickSel + (e.key === "ArrowDown" ? 1 : -1) + quickHits.length) % quickHits.length; renderQuick(); }
+      } else if (e.key === "Escape") { e.stopPropagation(); closeSpotlight(); }
+    };
+    $("#searchBtn").onclick = openSpotlight;
+    if (PHONE) { // phone keyboards: a Search key, and wording for apps rather than shortcuts
+      $("#quickInput").setAttribute("enterkeyhint", "search");
+      $("#quickInput").placeholder = "Search apps or the web…";
+      $("#shortcutSearch").setAttribute("enterkeyhint", "search");
+      $("#shortcutSearch").placeholder = "Search apps";
+    }
+    // quick add (hotkey)
+    $("#qaInput").oninput = previewQuickAdd;
+    $("#qaForm").onsubmit = (e) => { e.preventDefault(); submitQuickAdd(); };
+    $("#quickAdd").onmousedown = (e) => { if (e.target.id === "quickAdd") closeQuickAdd(); };
+    window.addEventListener("blur", () => { if (raised) closeQuickAdd(); });
+    $("#spotlight").onmousedown = (e) => { if (e.target.id === "spotlight") closeSpotlight(); }; // click the blurred area to close
+    $("#quickResults").onmousedown = (e) => { const b = e.target.closest("[data-i]"); if (b) { e.preventDefault(); launchQuick(Number(b.dataset.i)); } };
+
+    // shortcuts
+    $("#shortcutSearch").oninput = renderShortcuts;
+    $("#shortcutSearch").onkeydown = (e) => {
+      if (e.key !== "Enter") return;
+      const web = $("#scBody .sc-web");
+      if (web) { closeSheets(); return api.open("websearch:" + web.dataset.web); }
+      const first = $("#scBody .sc:not(.add)");
+      if (first) launchEl(first);
+    };
+    $("#groupChips").onclick = (e) => { const c = e.target.closest("[data-group]"); if (c) { activeGroup = c.dataset.group; renderShortcuts(); } };
+    $("#openShortcutFolder").onclick = () => api.open_folder("shortcuts");
+    $("#editShortcutsBtn").onclick = () => {
+      editingShortcuts = !editingShortcuts;
+      $("#scBody").classList.toggle("editing", editingShortcuts);
+      $("#editShortcutsBtn").textContent = editingShortcuts ? "Done" : "Edit pinned";
+    };
+    $("#scBody").onclick = (e) => {
+      const w = e.target.closest(".sc-web");
+      if (w) { closeSheets(); return api.open("websearch:" + w.dataset.web); }
+      const b = e.target.closest(".sc"); if (!b) return;
+      if (b.hasAttribute("data-add")) return editShortcut(null);
+      if (editingShortcuts && b.dataset.pin) return editShortcut(state.shortcuts.find((x) => x.id === b.dataset.pin));
+      launchEl(b);
+    };
+    $("#scBody").oncontextmenu = (e) => {
+      if (PHONE) { // long-press an app: pin it or move it to another group
+        const a = e.target.closest(".sc[data-path]");
+        if (a) { e.preventDefault(); return appMenu(folderItems.find((i) => i.path === a.dataset.path)); }
+      }
+      const b = e.target.closest(".sc[data-pin]"); if (!b) return;
+      e.preventDefault(); editShortcut(state.shortcuts.find((x) => x.id === b.dataset.pin));
+    };
+
+    // automations
+    $("#newAutoBtn").onclick = () => editAutomation(null);
+    $("#autoList").onclick = async (e) => {
+      const row = e.target.closest("[data-id]"); if (!row) return;
+      const a = state.automations.find((x) => x.id === row.dataset.id);
+      const act = e.target.closest("[data-act]");
+      if (act && act.dataset.act === "toggle") { a.enabled = !a.enabled; save(); renderAutomations(); }
+      else if (act && act.dataset.act === "run") {
+        await api.save_state(state);
+        if (hasPy()) { await api.run_automation(a.id); toast(`Running “${a.name}”`); } else toast("Automations run in the desktop app");
+      } else editAutomation(a);
+    };
+
+    // plugins
+    $("#openPluginsFolder").onclick = () => api.open_folder("plugins");
+    $("#pluginList").onclick = (e) => {
+      const sw = e.target.closest("[data-act=toggle]"); if (!sw) return;
+      const id = sw.closest("[data-id]").dataset.id;
+      const dis = state.settings.disabledPlugins;
+      state.settings.disabledPlugins = dis.includes(id) ? dis.filter((x) => x !== id) : [...dis, id];
+      save(); renderPluginList(); loadPlugins();
+    };
+
+    // settings
+    $("#settingsList").onclick = async (e) => {
+      const s = state.settings;
+      const acc = e.target.closest("[data-accent]");
+      if (acc) {
+        if (acc.dataset.accent === "auto") { s.accentAuto = true; return matchWallpaper(true).then(renderSettings); }
+        s.accentAuto = false; s.accent = acc.dataset.accent; applySettings(); renderSettings(); return save();
+      }
+      const sw = e.target.closest("[data-key]");
+      if (sw) {
+        const k = sw.dataset.key;
+        s[k] = !s[k];
+        if (k === "startup") s.startup = !!(await api.set_startup(s.startup));
+        if (k === "hideIcons") s.hideIcons = !(await api.set_desktop_icons(!s.hideIcons));
+        if (k === "collectDesktop" && s.collectDesktop) { await api.save_state(state); const n = await api.collect_desktop(); if (n) toast(`Moved ${n} shortcuts into the drawer`); }
+        if (k === "carryOver" && s.carryOver) ensureToday();
+        applySettings(); renderSettings(); renderAll(); tickClock(); return save();
+      }
+      const d = e.target.closest("[data-do]");
+      if (!d) return;
+      if (d.dataset.do === "phoneSync") return PHONE ? phoneSyncSetup() : pcSyncInfo();
+      if (d.dataset.do === "iconPack") return pickIconPack();
+      if (["home", "notifAccess", "alarms"].includes(d.dataset.do)) return api.open_settings(d.dataset.do);
+      if (d.dataset.do === "data") api.open_folder("data");
+      if (d.dataset.do === "shortcuts") api.open_folder("shortcuts");
+      if (d.dataset.do === "restoreDesk") {
+        s.collectDesktop = false; await api.save_state(state);
+        const n = await api.restore_desktop(); toast(`Put ${n} shortcuts back on the desktop`); renderSettings();
+      }
+      if (d.dataset.do === "restart") { await api.save_state(state); api.restart(); }
+      if (d.dataset.do === "quit") { await api.save_state(state); api.quit(); }
+    };
+  }
+
+  // ---------------------------------------------------------------- boot
+  async function boot() {
+    const loaded = await api.load_state();
+    const base = defaults();
+    state = loaded && loaded.version ? { ...base, ...loaded, settings: { ...base.settings, ...(loaded.settings || {}) } } : base;
+    delete state.settings.onTop; delete state.settings.x; delete state.settings.y;
+    if (PHONE) Object.assign(state.settings, { pinnedRecycle: true, canvasAutomation: true }); // PC-only extras
+    if (!state.settings.pinnedRecycle) { // Recycle Bin stays reachable when desktop icons are hidden
+      state.settings.pinnedRecycle = true;
+      if (!state.shortcuts.some((s) => /RecycleBin/i.test(s.target))) state.shortcuts.unshift({ id: uid(), name: "Recycle Bin", target: "shell:RecycleBinFolder", icon: "🗑️" });
+      save();
+    }
+    if (!state.settings.canvasAutomation) { // one-time: a run-on-demand Canvas sync in the Automations panel
+      state.settings.canvasAutomation = true;
+      state.automations.push({ id: uid(), name: "Canvas sync", enabled: true, trigger: { type: "manual" },
+        actions: [{ type: "plugin", value: "canvas.sync_now" }] });
+      save();
+    }
+    if (!state.settings.briefAutomation) { // one-time: the daily morning brief, editable in the Automations panel
+      state.settings.briefAutomation = true;
+      state.automations.push({ id: uid(), name: "Morning brief", enabled: true, trigger: { type: "daily", time: "07:45", days: [0, 1, 2, 3, 4, 5, 6] },
+        actions: [{ type: "plugin", value: "morning-brief.brief" }] });
+      save();
+    }
+    ensureToday();
+    applySettings();
+    wire();
+    tickClock(); setInterval(tickClock, 1000);
+    renderAll();
+    await loadFolder();
+    await loadPlugins();
+    if (hasPy()) { const info = await api.ready(); hotkey = info && info.hotkey; quickHotkey = info && info.quickHotkey; }
+    if (!state.settings.accentAutoSet) { state.settings.accentAutoSet = true; state.settings.accentAuto = true; save(); } // one-time: turn on wallpaper matching
+    matchWallpaper(true); setInterval(() => matchWallpaper(false), 60 * 1000);
+  }
+
+  let booted = false;
+  const start = () => { if (!booted) { booted = true; boot(); } };
+  window.addEventListener("pywebviewready", start);
+  setTimeout(() => { if (!booted && !hasPy()) start(); }, 1500);
+  if (hasPy()) start();
+})();

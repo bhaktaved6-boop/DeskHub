@@ -1,0 +1,25 @@
+{
+  "updated": "2027-01-01",
+  "note": "Copy this file to games.json (same folder) and fill in your own games. Claude can keep it updated for you.",
+  "games": [
+    {
+      "id": "example",
+      "name": "Example Game",
+      "short": "EX",
+      "color": "#7ec8e3",
+      "hub": "https://example.com/your-game-notes",
+      "launch": "Games\\Example Game.url",
+      "pity": [
+        { "label": "Character", "value": 12, "max": 80, "note": "50/50 next" }
+      ],
+      "pityAsOf": "2027-01-01",
+      "items": [
+        { "date": "2027-01-10", "kind": "banner", "text": "New character banner", "star": true },
+        { "date": "2027-01-20", "kind": "update", "text": "Version 2.0 update" },
+        { "date": "2027-01-05", "kind": "reset", "text": "Endgame mode resets" },
+        { "date": "2027-01-08", "kind": "ends", "text": "Event ends" },
+        { "date": "2027-01-03", "kind": "todo", "text": "Redeem code" }
+      ]
+    }
+  ]
+}

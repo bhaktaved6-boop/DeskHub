@@ -1,0 +1,11 @@
+.plugin-card[data-plugin="classes"] { order: 2; }
+.nc-ic { font-size: 15px; }
+.nc-course { font-weight: 600; }
+.nc-when { font-variant-numeric: tabular-nums; }
+.nc-when.soon { color: var(--accent); font-weight: 600; }
+.nc-when.urgent { color: var(--danger); font-weight: 600; }
+.nc-rain { color: #9cc9ff; }
+.nc-rooms { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; }
+.nc-room { display: flex; align-items: center; gap: 10px; }
+.nc-room span { width: 90px; flex: none; font-weight: 600; font-size: 13px; }
+.nc-room input { flex: 1; }

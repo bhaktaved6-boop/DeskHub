@@ -1,0 +1,7 @@
+{
+  "name": "Big deadline",
+  "description": "A one-line countdown to your most important deadline, under the clock",
+  "icon": "⏳",
+  "version": "1.0",
+  "column": "clock"
+}

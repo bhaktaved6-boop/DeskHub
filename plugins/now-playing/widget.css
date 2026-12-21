@@ -1,0 +1,13 @@
+.plugin-card[data-plugin="now-playing"] { order: 4; }
+.plugin-card[data-plugin="now-playing"] .plugin-body { padding: 0 6px 0 5px; }
+.np-art { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; flex: none; }
+.np-blank { display: grid; place-items: center; background: var(--raise); font-size: 12px; color: var(--muted); }
+.np-paused .np-art { opacity: .6; }
+.np-text { max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.np-title { font-weight: 600; }
+.np-ctl { display: flex; align-items: center; gap: 1px; flex: none; }
+.np-ctl button { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
+.np-ctl button:hover:not([disabled]) { background: var(--raise); color: var(--text); }
+.np-ctl button[disabled] { opacity: .3; }
+.np-ctl svg { width: 14px; height: 14px; fill: currentColor; stroke: currentColor; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.np-ctl .np-main { color: var(--text); }

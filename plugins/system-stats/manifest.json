@@ -1,0 +1,6 @@
+{
+  "name": "System",
+  "description": "CPU, memory, disk and battery at a glance",
+  "icon": "📊",
+  "version": "1.0"
+}

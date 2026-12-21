@@ -1,0 +1,10 @@
+.plugin-card[data-plugin="deadline"] { order: 3; }
+.dl-ic { font-size: 14px; }
+.dl-name { font-weight: 600; }
+.dl-when { color: var(--muted); font-variant-numeric: tabular-nums; }
+.dl-when.soon { color: var(--accent); font-weight: 600; }
+.dl-when.urgent { color: var(--danger); font-weight: 600; }
+.dl-list { display: flex; flex-direction: column; gap: 2px; max-height: 320px; overflow-y: auto; margin-bottom: 12px; }
+.dl-opt { display: flex; justify-content: space-between; gap: 12px; text-align: left; padding: 8px 10px; border-radius: 10px; font-size: 13px; }
+.dl-opt:hover { background: var(--raise); }
+.dl-opt.on { background: var(--accent-soft); }

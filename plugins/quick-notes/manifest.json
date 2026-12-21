@@ -1,0 +1,7 @@
+{
+  "name": "Quick Notes",
+  "description": "A scratchpad that saves as you type",
+  "icon": "🗒️",
+  "version": "1.0",
+  "column": "left"
+}

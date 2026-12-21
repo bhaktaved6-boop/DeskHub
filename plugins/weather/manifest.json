@@ -1,0 +1,7 @@
+{
+  "name": "Weather",
+  "description": "Current weather and a rain heads-up, under the clock (Open-Meteo, no account needed)",
+  "icon": "⛅",
+  "version": "1.0",
+  "column": "clock"
+}

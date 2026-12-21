@@ -1,0 +1,76 @@
+/* DeskHub for Android: phone layout on top of the PC's style.css.
+   --sat / --sab are the status-bar and navigation-bar heights, set by Java. */
+:root { --sat: 28px; --sab: 16px; }
+html, body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+body { user-select: none; -webkit-user-select: none; }
+input, textarea { user-select: text; -webkit-user-select: text; }
+button { touch-action: manipulation; }
+.time, .clock { font-family: system-ui, "Roboto", sans-serif; }
+
+/* One scrolling column: clock and pills, Today, Upcoming, calendar, then the cards */
+.stage { position: absolute; inset: 0; display: block; overflow-y: auto; padding: calc(var(--sat) + 18px) 14px calc(var(--sab) + 96px); pointer-events: auto; scrollbar-width: none; }
+.stage::-webkit-scrollbar { display: none; }
+.col, .col.right { width: auto; overflow: visible; padding-bottom: 0; -webkit-mask-image: none; mask-image: none; pointer-events: auto; }
+.col.right { margin-top: 14px; }
+.col { gap: 14px; }
+
+.clock { padding: 6px 6px 4px; }
+.time { font-size: 84px; }
+.time .side { margin-top: 10px; }
+.time .ampm { font-size: 15px; }
+.time .sec { font-size: 20px; }
+.date { font-size: 18px; margin-top: 6px; }
+.clock-row { margin-top: 0; }
+.clock-row .plugin-card { font-size: 13px; }
+.clock-row .plugin-body { min-height: 32px; padding: 0 12px; }
+.np-text { max-width: 46vw !important; }
+.card { padding: 14px; }
+.cal-day { height: 40px; }
+.dl-name, .ex-name { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
+
+/* Dock: pinned to the bottom, above the navigation bar */
+.dock { position: fixed; bottom: calc(var(--sab) + 12px); left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px); }
+.dock-btn { height: 50px; min-width: 50px; }
+.dock-btn.primary span { display: inline; }
+
+/* App drawer: full screen */
+.launcher { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; border-radius: 0; border: 0; transform: translateY(24px); padding: calc(var(--sat) + 12px) 14px calc(var(--sab) + 12px); background: rgba(10, 12, 16, .9); backdrop-filter: blur(24px); }
+.launcher.open { transform: none; }
+.launcher-top { gap: 8px; }
+.launcher-top .search { flex: 1 1 100%; order: -1; font-size: 16px; }
+#openShortcutFolder, #openPluginsFolder, #f-file, #f-folder { display: none !important; }
+.sc-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.sc { padding: 10px 2px !important; }
+.sc .nm { font-size: 11.5px !important; }
+.chips { overflow-x: auto; flex-wrap: nowrap !important; scrollbar-width: none; }
+
+/* Side panels become bottom sheets */
+.panel { position: fixed; top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 86vh; border-radius: 24px 24px 0 0; transform: translateY(105%); padding: 18px 16px calc(var(--sab) + 16px); }
+.panel.open { transform: none; }
+.list .row { min-height: 52px; }
+
+/* Dialogs, search, quick add and toasts */
+.modal { position: fixed; align-items: end; padding: 12px 10px calc(var(--sab) + 10px); }
+.modal-card { width: 100%; max-height: 82vh; border-radius: 22px; }
+.spotlight { position: fixed; padding-top: calc(var(--sat) + 40px); }
+.quick { width: auto; max-width: none; margin: 0 14px; flex: 1; }
+.quick input { font-size: 17px; }
+.quick-esc { display: none; }
+
+/* Search (🔍): laid out exactly like the app drawer's search box, at the same spot */
+#spotlight { inset: 0; flex-direction: column; align-items: stretch; justify-content: flex-start; padding: calc(var(--sat) + 12px) 14px 0; background: rgba(10, 12, 16, .9); backdrop-filter: blur(24px); }
+#spotlight .quick { flex: none; margin: 0; height: auto; gap: 10px; padding: 0 0 0 16px; transform: none; border-radius: 12px; background: rgba(0, 0, 0, .28); border: 1px solid var(--accent); box-shadow: none; }
+#spotlight .quick > svg { width: 18px; height: 18px; }
+#spotlight .quick input { border: 0; background: none; padding: 11px 16px 11px 0; font-size: 16px; }
+#spotlight .quick-results { top: calc(100% + 10px); background: transparent; border: 0; box-shadow: none; padding: 0; }
+#spotlight .qr { padding: 12px 10px; }
+
+/* App drawer */
+#editShortcutsBtn { display: none !important; }
+.sc-grid.favs { margin-bottom: 6px; }
+.sc-divider { height: 1px; background: var(--line); margin: 4px 6px 14px; }
+.sc-web { display: block; width: 100%; text-align: left; padding: 14px 16px; border-radius: 14px; background: var(--raise); color: var(--text); font-size: 15px; }
+.sc-web.first { outline: 1px solid var(--accent); }
+.toasts { position: fixed; left: 14px; right: 14px; width: auto; bottom: calc(var(--sab) + 86px); }
+.scrim { position: fixed; }
+.sub-2 { grid-template-columns: 1fr; }

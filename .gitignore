@@ -1,0 +1,20 @@
+# Personal data: tasks, events, settings, Canvas connection, phone pairing code, log
+data/
+# Your own app shortcuts
+shortcuts/
+# Your own Games card data (format: plugins/games/games.example.json)
+plugins/games/games.json
+# Notes for Claude about this PC's setup
+CLAUDE.md
+
+# Build output (rebuild with make_installer.py / android\build.py)
+dist/
+android/build/
+# Signing key for the phone app
+*.keystore
+*.jks
+
+# Python
+__pycache__/
+*.pyc
+.venv/

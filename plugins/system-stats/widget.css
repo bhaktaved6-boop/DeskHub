@@ -1,0 +1,7 @@
+.ss-row { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; font-size: 12px; }
+.ss-l { width: 40px; color: var(--muted); }
+.ss-bar { flex: 1; height: 6px; background: var(--card-2); border-radius: 3px; overflow: hidden; }
+.ss-bar div { height: 100%; background: var(--accent); border-radius: 3px; transition: width .6s ease; }
+.ss-bar div.hot { background: var(--danger); }
+.ss-v { width: 88px; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+.ss-up { font-size: 11px; color: var(--faint); text-align: right; }

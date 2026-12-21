@@ -1,0 +1,7 @@
+{
+  "name": "Canvas",
+  "description": "Pulls Canvas assignments, quizzes and course events onto DeskHub's calendar and to-do list",
+  "icon": "🎓",
+  "version": "1.0",
+  "column": "right"
+}

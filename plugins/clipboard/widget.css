@@ -1,0 +1,9 @@
+.cb-list { display: flex; flex-direction: column; gap: 2px; }
+.cb-item { display: flex; align-items: baseline; gap: 10px; padding: 6px 8px; margin: 0 -8px; border-radius: 9px; text-align: left; font-size: 12.5px; }
+.cb-item:hover { background: var(--raise); }
+.cb-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-at { flex: none; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.cb-foot { display: flex; justify-content: space-between; margin-top: 6px; }
+.cb-link { font-size: 11.5px; color: var(--muted); padding: 2px 0; }
+.cb-link:hover { color: var(--text); }
+.cb-empty { font-size: 12.5px; color: var(--muted); }

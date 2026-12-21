@@ -1,0 +1,7 @@
+{
+  "name": "Next exam",
+  "description": "A countdown pill under the clock to your next exam, midterm, final or quiz (from your events and tasks)",
+  "icon": "📝",
+  "version": "1.0",
+  "column": "clock"
+}

@@ -1,0 +1,13 @@
+.plugin-card[data-plugin="week"] { order: -1; }
+.wk { display: flex; flex-direction: column; gap: 3px; }
+.wk-row { display: flex; align-items: center; gap: 10px; padding: 4px 8px; margin: 0 -8px; border-radius: 9px; font-size: 12.5px; }
+.wk-row.today { background: var(--accent-soft); }
+.wk-row.past { opacity: .45; }
+.wk-day { width: 52px; flex: none; color: var(--muted); }
+.wk-day b { color: var(--text); font-weight: 600; }
+.wk-row.today .wk-day, .wk-row.today .wk-day b { color: var(--accent); }
+.wk-list { display: flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
+.wk-c { padding: 2px 7px; border-radius: 6px; background: var(--raise); white-space: nowrap; font-weight: 500; }
+.wk-c i { font-style: normal; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.wk-c.done { opacity: .5; }
+.wk-none { color: var(--faint); }

@@ -1,0 +1,7 @@
+{
+  "name": "Clipboard",
+  "description": "The last 10 bits of text you copied; click one to copy it again. Kept in memory only, never saved to disk.",
+  "icon": "📋",
+  "version": "1.0",
+  "column": "right"
+}

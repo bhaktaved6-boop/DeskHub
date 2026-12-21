@@ -1,0 +1,7 @@
+.plugin-card[data-plugin="weather"] { order: 1; }
+.wx-ic { font-size: 16px; }
+.wx-t { font-weight: 600; font-variant-numeric: tabular-nums; }
+.wx-rain { color: #9cc9ff; }
+.wx-res { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 10px; }
+.wx-opt { text-align: left; padding: 8px 10px; border-radius: 10px; }
+.wx-opt:hover { background: var(--raise); }

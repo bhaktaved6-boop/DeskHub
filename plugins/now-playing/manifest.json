@@ -1,0 +1,7 @@
+{
+  "name": "Now playing",
+  "description": "Play, pause and skip whatever is playing (Spotify, YouTube, games), using Windows' media controls",
+  "icon": "🎵",
+  "version": "1.0",
+  "column": "clock"
+}

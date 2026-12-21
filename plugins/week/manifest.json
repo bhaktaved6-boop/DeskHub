@@ -1,0 +1,7 @@
+{
+  "name": "This week",
+  "description": "Your classes for the week, one compact row per day, right under the calendar",
+  "icon": "🗓️",
+  "version": "1.0",
+  "column": "right"
+}

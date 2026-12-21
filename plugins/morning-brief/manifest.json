@@ -1,0 +1,7 @@
+{
+  "name": "Morning brief",
+  "description": "One Windows notification each morning: weather, today's classes and events, what's due, and the next exam. Change the time in Automations → Morning brief",
+  "icon": "🌅",
+  "version": "1.0",
+  "column": "clock"
+}
