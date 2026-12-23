@@ -442,6 +442,18 @@
       }
       return null;
     };
+    // Events the Google Calendar plugin sent out: { DeskHub id: { id: Google's id, was: "date|time|text" as last
+    // agreed, gone? } }. A sync that reads Google brings these back under its own id, which contains Google's.
+    if (d.googleLinks) state.googleLinks = d.googleLinks;
+    const googleLink = (extId) => extId && Object.entries(state.googleLinks || {}).find(([, g]) => g.id && extId.includes(g.id));
+    const locateMine = (test) => {
+      for (const [k, items] of Object.entries(state.events)) {
+        const i = items.findIndex((x) => !x.extId && !x.source && test(x, k));
+        if (i >= 0) return [k, i];
+      }
+      return null;
+    };
+    const plain = (s) => String(s).toLowerCase().replace(/\s+/g, " ").trim();
     for (const t of d.tasks || []) {
       if (!t || !t.text) continue;
       const due = t.due || null;
@@ -465,6 +477,24 @@
       if (!e || !e.text || !e.date) continue;
       const extId = e.id ? String(e.id) : null;
       const found = extId && locate(state.events, extId);
+      const link = googleLink(extId);
+      if (link) { // one of yours, back from Google: never a second copy
+        const [lid, g] = link;
+        if (found) { state.events[found[0]].splice(found[1], 1); removed++; }
+        const at = !g.gone && locateMine((x) => x.id === lid);
+        if (at) { // take over a change made in Google, unless you changed it here since
+          const old = state.events[at[0]][at[1]];
+          const text = plain(e.text) === plain(old.text) ? old.text : e.text, now = `${e.date}|${e.time || ""}|${text}`;
+          if (`${at[0]}|${old.time || ""}|${old.text}` === g.was && now !== g.was) {
+            state.events[at[0]].splice(at[1], 1);
+            (state.events[e.date] = state.events[e.date] || []).push({ ...old, text, time: e.time || "" });
+            Object.assign(g, { was: now, pulled: true });
+            updated++;
+          }
+        }
+        continue;
+      }
+      if (!found && extId && locateMine((x, k) => k === e.date && (x.time || "") === (e.time || "") && plain(x.text) === plain(e.text))) continue;
       if (found) { const [k, i] = found; state.events[k].splice(i, 1); updated++; } else added++;
       (state.events[e.date] = state.events[e.date] || []).push({ id: uid(), extId, text: e.text, time: e.time || "", source: src });
     }
@@ -473,6 +503,8 @@
         const f = locate(bucket, String(id));
         if (f) { bucket[f[0]].splice(f[1], 1); removed++; }
       }
+      const link = googleLink(String(id)), mine = link && locateMine((x) => x.id === link[0]);
+      if (mine) { state.events[mine[0]].splice(mine[1], 1); removed++; } // deleted in Google
     }
     if (Array.isArray(d.subscriptions)) { // handed to the Subscriptions plugin
       for (const l of listeners["subscriptions"] || []) if (l.event === "inbox") { try { l.fn(d.subscriptions); } catch (e) { console.error(e); } }

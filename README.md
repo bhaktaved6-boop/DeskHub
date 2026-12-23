@@ -24,7 +24,7 @@ To see developer tools while you build plugins, add `--debug`. Only one copy run
   - Calendar and tasks: `add dentist to my calendar Friday 3pm`, `remind me to pay tuition Jan 5`, `add stretch to my tasks every day`.
   - Monthly: `add pay rent to my tasks on the 1st of every month`, `add club meeting to my calendar every month on the 5th at 6pm`. Items are made a year ahead. Deleting one asks whether to remove only that month or all later ones too.
   - Plugins: `add Spotify $11.99 a month to my subscriptions, renews Jan 3`, `note: ask about the lab`, `add MATH 152 to my classes in BLOC 164`, `log 30 minutes of MATH 151`, `start a 45 minute focus session`, `pin FAFSA as my deadline`, `set the weather to Austin`.
-  - "My calendar" is DeskHub's own calendar. Nothing is sent to Google Calendar.
+  - "My calendar" is DeskHub's own calendar. Connect the **Google Calendar** card to send events there too.
 - **Add box:** type `Buy milk` to add a task. Type `3pm Dentist` or `14:30 Standup` to add an event.
 - **Task tools:** ↻ makes a task repeat every day, and ✕ deletes it. Unfinished tasks move to today. Tasks past their due date are tagged **overdue**.
 - **App search:** the 🔍 button on the dock opens a search bar over a blurred background. Type part of a name, like `chr` or `spot`, and press Enter to open the top match. ↑ and ↓ pick another match. Esc, or a click outside the bar, closes it.
@@ -117,6 +117,11 @@ def teardown():                       # optional, runs before reload
 - **Now playing** (pill): play, pause and skip for whatever Windows is playing. It needs the `winrt-*` packages listed in its `plugin.py`.
 - **Clipboard:** the last 10 bits of text you copied; click one to copy it again. It is kept in memory only, and it skips copies that password managers mark as private.
 - **Games:** upcoming banners, updates and pity for the games you play. Copy `plugins/games/games.example.json` to `games.json` and fill it in, or have Claude keep it updated.
+- **Google Calendar:** sends events you add in DeskHub to your main Google Calendar, and keeps later edits and deletions in step. The card walks you through a one-time setup with a small script in your own Google account.
+  - It sends your own events only, not ones that came from Canvas or the daily sync. Events added on the phone go out after the phone syncs with the PC.
+  - Events have no end time in DeskHub, so they last an hour in Google unless you typed a range like `3-5pm`.
+  - When a sync reads these events back from Google, DeskHub recognises them by the Google event id inside the item's `id`, so use ids like `gcal-<event id>`. A matching title, date and time is also treated as the same event. Changes made in Google are copied onto the event you already have.
+  - The link and key are encrypted in `data/google_calendar.json`. To cut off access, delete the script at script.google.com.
 - **System:** shows CPU, memory, disk and battery use. It warns you about low battery and offers a "Clean temp files" action for automations.
 - **Quick Notes:** a scratchpad that saves on its own.
 
@@ -129,7 +134,7 @@ Your data is stored in `data/state.json`. Errors are logged to `data/deskhub.log
 - **Build:** `python android\build.py` makes `android\build\DeskHub.apk` (needs the JDK and Android SDK under `%USERPROFILE%\Android`). `--install` also installs it on a phone connected over USB with USB debugging on.
 - **Phone-only code:** `android/src` (Java) and `android/web` (`bridge.js` stands in for the Python side; `phone.css` is the phone layout). Everything else is copied from `ui/` and `plugins/` at build time, so rebuild after changing them. After the first sync the phone also picks up plugin changes from the PC by itself.
 - **Sync:** `phone_sync.py` serves port 8765 on the PC; every request needs the pairing code shown in Settings → Phone sync. Tasks, events, routines and the data of a few plugins (`SYNC_PLUGINS`) sync; settings, automations and pins stay per device. Keys starting with `_` in plugin data never leave the device. The Canvas token never leaves the PC.
-- **Not on the phone:** Canvas (its items arrive as synced tasks), clipboard history, and running commands.
+- **Not on the phone:** Canvas (its items arrive as synced tasks), the Google Calendar card (the PC sends the phone's events), clipboard history, and running commands.
 
 ## Installing on another PC
 
