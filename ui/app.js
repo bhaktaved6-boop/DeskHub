@@ -424,6 +424,7 @@
     const p = parseQuickAdd(tidy);
     if (!p) return { error: "What should I add?" };
     let text = p.text.replace(/^(an?|the)\s+(?=\S)/i, "");
+    if (p.kind === "event" || p.due || monthly || weekly) text = text.replace(/(\S)\s+to$/i, "$1"); // "rent to the 5th": the "to" went with the date
     text = text[0].toUpperCase() + text.slice(1);
     if (daily) {
       if (kind === "event" || p.kind === "event") return { error: "Calendar events can repeat on set days, but not every day. Try “every weekday”, or leave out the time to add it as a daily task." };
