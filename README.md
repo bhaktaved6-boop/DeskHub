@@ -23,8 +23,8 @@ To see developer tools while you build plugins, add `--debug`. Only one copy run
 - **Tell DeskHub:** the box above Today takes plain sentences and shows what it will do before you press Enter. Click it to see examples.
   - Calendar and tasks: `add dentist to my calendar Friday 3pm`, `remind me to pay tuition Jan 5`, `add stretch to my tasks every day`.
   - Monthly: `add pay rent to my tasks on the 1st of every month`, `add club meeting to my calendar every month on the 5th at 6pm`. Items are made a year ahead. Deleting one asks whether to remove only that month or all later ones too.
-  - Plugins: `add Spotify $11.99 a month to my subscriptions, renews Jan 3`, `note: ask about the lab`, `add MATH 152 to my classes in BLOC 164`, `log 30 minutes of MATH 151`, `start a 45 minute focus session`, `pin FAFSA as my deadline`, `set the weather to Austin`.
   - Changing things: `move dentist to 4pm`, `move gym from Friday to Monday`, `rename gym to yoga`, `delete gym on Friday`. If more than one item fits, DeskHub lists them so you can pick one. Deleting a daily task stops it repeating.
+  - Plugins: `add Spotify $11.99 a month to my subscriptions, renews Jan 3`, `note: ask about the lab`, `add MATH 152 to my classes in BLOC 164`, `log 30 minutes of MATH 151`, `start a 45 minute focus session`, `pin FAFSA as my deadline`, `set the weather to Austin`.
   - "My calendar" is DeskHub's own calendar. Nothing is sent to Google Calendar.
 - **Add box:** type `Buy milk` to add a task. Type `3pm Dentist` or `14:30 Standup` to add an event.
 - **Task tools:** ↻ makes a task repeat every day, and ✕ deletes it. Unfinished tasks move to today. Tasks past their due date are tagged **overdue**.

@@ -296,7 +296,7 @@
   // Returns null (empty), { error }, { ask, options } when several items fit, or { kind, text, when?, run() }.
   // run() may return a message, or false to say nothing.
   const commands = {}; // plugin id -> [{ examples, parse }]
-  const CORE_EXAMPLES = ["add dentist to my calendar Friday 3pm", "remind me to pay tuition Jan 5", "add stretch to my tasks every day", "add pay rent to my tasks on the 1st of every month", "move dentist to 4pm", "delete gym on Friday"];
+  const CORE_EXAMPLES = ["add dentist to my calendar Friday 3pm", "remind me to pay tuition Jan 5", "add stretch to my tasks every day", "add pay rent to my tasks on the 1st of every month"];
   const relDay = (k) => k === todayKey() ? "Today" : k === addDays(todayKey(), 1) ? "Tomorrow" : fromKey(k).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 
   // Things people say that parseQuickAdd doesn't know: time ranges, "at 3", "the 5th".
@@ -390,6 +390,7 @@
     } };
   }
   // ---- Changing what's already there: "move dentist to 4pm", "rename gym to yoga", "delete gym on Friday"
+  const EDIT_EXAMPLES = ["move dentist to 4pm", "delete gym on Friday"];
   let tellPick = null; // id of the item tapped when a sentence fits several
   const words = (s) => String(s || "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   // Events keep an end time in their name, "Lab (until 5 PM)"; tasks keep a time, "Pay rent (3:00 PM)".
@@ -413,7 +414,7 @@
       .trim().replace(/^(?:the|my|an?)\s+/i, "");
     const today = todayKey(), pool = [];
     for (const type of ["events", "todos"]) for (const [date, items] of Object.entries(state[type])) for (const it of items) {
-      if (date >= today || (type === "todos" && !it.done && !it.routine)) pool.push({ type, date, it });
+      if (date >= today || (type === "todos" && !it.done && !it.routine && !it.missed)) pool.push({ type, date, it });
     }
     pool.sort((a, b) => a.date.localeCompare(b.date) || (a.it.time || "").localeCompare(b.it.time || ""));
 
@@ -482,7 +483,7 @@
     if (hits.length > 1) return whichOne("Delete", hits);
     const { type, date, it } = hits[0];
     return { kind: "Delete", text: it.text, when: it.routine ? "Stops repeating every day" : itemWhen(hits[0]) + (it.repeat ? " · repeats" : ""), run: () => {
-      if (it.repeat && it.repeat.every === "month") { deleteMonthly(state[type], date, it); return false; } // it asks, then says what it did
+      if (it.repeat) { deleteMonthly(state[type], date, it); return false; } // it asks, then says what it did
       if (it.routine) state.routines = state.routines.filter((r) => r.id !== it.routine);
       dropItem(type, it.id); save(); renderAll();
       return `Deleted ${it.text}${it.routine ? ". It won't repeat any more." : `, ${itemWhen(hits[0])}.`}${syncNote(it)}`;
@@ -510,7 +511,8 @@
       next.text = (ch.text || name) + (end ? ` (${end})` : "");
       if (ch.date) { next.due = ch.date; delete next.carried; delete next.from; }
     }
-    if (it.repeat && ch.date && ch.date.slice(0, 7) !== date.slice(0, 7)) { delete next.repeat; next.id = uid(); } // left its month, so it's on its own
+    // Moved to another month, or off its weekday: it's on its own from now on.
+    if (it.repeat && ch.date && ch.date !== date && (it.repeat.every !== "month" || ch.date.slice(0, 7) !== date.slice(0, 7))) { delete next.repeat; next.id = uid(); }
     return { type, date: ch.date || date, it: next };
   }
   function applyChange(target, ch) {
@@ -520,25 +522,25 @@
     dropItem(target.type, target.it.id);
     (state[target.type][next.date] = state[target.type][next.date] || []).push(next.it);
   }
-  function changeMonthly(target, ch) {
-    const { type, date, it } = target;
+  function changeRepeating(target, ch) {
+    const { type, date, it } = target, monthly = it.repeat.every === "month", one = monthly ? "month" : "one";
     openModal(`
       <h3>${esc(it.text)}</h3>
-      <p class="hint">This repeats every month. What should change?</p>
+      <p class="hint">This repeats every ${monthly ? "month" : "week"}. What should change?</p>
       <div class="modal-foot"><button class="btn" id="ch-cancel">Cancel</button>
-        <div><button class="btn" id="ch-one">Only this month</button> <button class="btn primary" id="ch-all">This and all later</button></div></div>`, (el) => {
+        <div><button class="btn" id="ch-one">Only this ${one}</button> <button class="btn primary" id="ch-all">This and all later</button></div></div>`, (el) => {
       const done = (msg) => { save(); renderAll(); closeModal(); toast(msg); };
       $("#ch-cancel", el).onclick = closeModal;
-      $("#ch-one", el).onclick = () => { applyChange(target, ch); done("Changed this month only"); };
+      $("#ch-one", el).onclick = () => { applyChange(target, ch); done(`Changed only this ${one}`); };
       $("#ch-all", el).onclick = () => {
-        const day = ch.date ? fromKey(ch.date).getDate() : null, all = [];
+        const day = monthly && ch.date ? fromKey(ch.date).getDate() : null, all = [];
         for (const [k, items] of Object.entries(state[type])) for (const x of items) if (k >= date && x.repeat && x.repeat.series === it.repeat.series) all.push({ type, date: k, it: x });
         for (const t of all) {
           const d = fromKey(t.date);
           if (day) t.it.repeat = { ...t.it.repeat, day };
           applyChange(t, day ? { ...ch, date: monthlyDate(d.getFullYear(), d.getMonth(), day) } : ch);
         }
-        done("Changed this one and all later months");
+        done(`Changed this one and all later ${monthly ? "months" : "ones"}`);
       };
     });
   }
@@ -564,7 +566,7 @@
       const was = itemWhen(target), will = itemWhen(next);
       const when = (was === will ? was : `${was} → ${will}`) + (it.repeat && !next.it.repeat ? " · this one only" : "");
       return { kind: ch.text ? (moved ? "Change" : "Rename") : "Move", text: next.it.text === it.text ? it.text : `${it.text} → ${next.it.text}`, when, run: () => {
-        if (next.it.repeat && it.repeat.every === "month") { changeMonthly(target, ch); return false; }
+        if (next.it.repeat) { changeRepeating(target, ch); return false; }
         applyChange(target, ch);
         if (it.routine) for (const r of state.routines) if (r.id === it.routine) r.text = next.it.text;
         save(); renderAll();
@@ -603,7 +605,7 @@
         : r.ask ? `<span class="qa-kind">${esc(r.kind)}</span><span class="tell-text">${esc(r.ask)}</span>${r.options.map((o) => `<button type="button" class="chip" data-pick="${esc(o.id)}">${esc(o.label)}</button>`).join("")}`
         : `<span class="qa-kind">${esc(r.kind)}</span><span class="tell-text">${esc(r.text)}</span>${r.when ? `<span class="qa-when">${esc(r.when)}</span>` : ""}`;
     } else {
-      const ex = [...CORE_EXAMPLES, ...plugins.flatMap((p) => (commands[p.id] || []).flatMap((c) => (c.examples || []).slice(0, 1)))];
+      const ex = [...CORE_EXAMPLES, ...EDIT_EXAMPLES, ...plugins.flatMap((p) => (commands[p.id] || []).flatMap((c) => (c.examples || []).slice(0, 1)))];
       box.innerHTML = ex.map((x) => `<button type="button" class="chip" data-ex="${esc(x)}">${esc(x)}</button>`).join("");
     }
     box.classList.toggle("hints", !r || !!r.ask);
