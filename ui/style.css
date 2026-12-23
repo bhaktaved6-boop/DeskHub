@@ -87,8 +87,8 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .qa-preview { flex-direction: row !important; align-items: center; gap: 10px; padding: 12px 16px; font-size: 14px; color: var(--text); }
 .qa-kind { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 3px 8px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); flex: none; }
 .qa-when { margin-left: auto; color: var(--muted); flex: none; }
-.swatch.auto { background: conic-gradient(#ff8fa3, #e6d36b, #7cc4a4, #8fb8ff, #c49bff, #ff8fa3) !important; position: relative; }
-.swatch.auto::after { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: var(--wp, transparent); }
+.swatch.wheel { background: conic-gradient(#ff8fa3, #e6d36b, #7cc4a4, #8fb8ff, #c49bff, #ff8fa3) !important; position: relative; }
+.swatch.wheel::after { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: var(--wp, transparent); }
 .qr { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px; text-align: left; color: var(--text); }
 .qr:hover, .qr.sel { background: var(--raise); }
 .qr .ic { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: 8px; font-size: 14px; font-weight: 600; overflow: hidden; }
@@ -285,3 +285,31 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .toast.error { border-left-color: var(--danger); }
 .toast.out { opacity: 0; transform: translateY(6px); transition: all .3s; }
 @keyframes toastIn { from { opacity: 0; transform: translateY(10px); } }
+.swatch.auto { display: grid; place-items: center; background: var(--raise); color: var(--text); }
+.swatch.auto svg { width: 15px; height: 15px; }
+
+/* ---------- Tell DeskHub ---------- */
+.tell { padding: 10px 12px; }
+.tell-row { display: flex; align-items: center; gap: 10px; }
+.tell-row > svg { flex: none; color: var(--accent); }
+.tell-row input { flex: 1; min-width: 0; background: none; border: 0; padding: 8px 0; }
+.tell-row input:focus { background: none; }
+.tell-row .icon-btn { flex: none; width: 38px; height: 38px; border-radius: 12px; }
+.tell-preview { display: none; align-items: center; gap: 10px; padding: 10px 2px 4px; font-size: 13.5px; }
+.tell-preview.show { display: flex; }
+.tell-preview.hints { flex-wrap: wrap; gap: 6px; }
+.tell-preview .chip { text-align: left; }
+.tell-text { min-width: 0; overflow-wrap: anywhere; }
+.tell-err { color: var(--danger); }
+
+/* ---------- Color wheel ---------- */
+.cw { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.cw-wheel { --l: 60%; position: relative; width: min(240px, 62vw); aspect-ratio: 1; border-radius: 50%; cursor: crosshair; touch-action: none;
+  background: radial-gradient(closest-side, hsl(0 0% var(--l)), hsl(0 0% var(--l) / 0)),
+    conic-gradient(hsl(0 100% var(--l)), hsl(60 100% var(--l)), hsl(120 100% var(--l)), hsl(180 100% var(--l)), hsl(240 100% var(--l)), hsl(300 100% var(--l)), hsl(360 100% var(--l))); }
+.cw-dot { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 1px 6px rgba(0,0,0,.6); pointer-events: none; }
+.cw-light { width: 100%; display: flex; align-items: center; gap: 12px; font-size: 12.5px; color: var(--muted); }
+.cw-light input { flex: 1; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+.cw-row { width: 100%; display: flex; align-items: center; gap: 10px; }
+.cw-row input { flex: 1; min-width: 0; font-family: "Cascadia Code", Consolas, monospace; }
+.cw-now { flex: none; width: 38px; height: 38px; border-radius: 12px; }

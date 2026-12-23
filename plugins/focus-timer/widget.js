@@ -190,6 +190,36 @@ DeskHub.widget({
     el.querySelector(".ft-reset").onclick = () => setMode(mode);
     el.querySelectorAll("[data-m]").forEach((b) => (b.onclick = () => setMode(b.dataset.m)));
 
+    // "start a 45 minute focus session for MATH 151", "log 30 minutes of CHEM 107"
+    if (ctx.command) ctx.command({
+      examples: ["log 30 minutes of MATH 151", "start a 45 minute focus session"],
+      parse(text) {
+        const mins = (n, u) => Math.round(Number(n) * (/^h/i.test(u) ? 60 : 1));
+        const course = (s) => { const v = (s || "").trim(), c = v.match(/^([a-z]{3,4})[\s-]?(\d{3})$/i); return c ? `${c[1]} ${c[2]}`.toUpperCase() : v; };
+        const DUR = "(\\d+(?:\\.\\d+)?)[\\s-]*(h(?:ou)?rs?|min(?:ute)?s?)";
+        let m = text.match(new RegExp(`^(?:log|add)\\s+${DUR}\\s+(?:of\\s+|for\\s+)?(?:(?:study(?:ing)?|focus)\\s*(?:time\\s*)?)?(?:(?:for|on|of|to)\\s+)?(.*?)(?:\\s*(?:to|in)\\s+(?:my\\s+|the\\s+)?(?:focus|study)\\s+(?:timer|log))?$`, "i"));
+        if (m && (/^log/i.test(text) || /\b(study|studying|focus)\b/i.test(text))) {
+          const n = mins(m[1], m[2]), c = course(m[3]);
+          if (n < 1 || n > 720) return { error: "Log between 1 minute and 12 hours." };
+          return { text: `Log ${fmt(n)}${c ? ` of ${c}` : ""}`, when: "Today", run() {
+            data.log.push({ d: keyOf(new Date()), m: n, c }); persist(); drawStats();
+            return `Logged ${fmt(n)}${c ? ` of ${c}` : ""}`;
+          } };
+        }
+        m = text.match(new RegExp(`^(?:start|begin)\\s+(?:an?\\s+|the\\s+|my\\s+)?(?:${DUR}\\s+)?(?:focus|study)(?:\\s+(?:session|timer))?(?:\\s+(?:for|on)\\s+(.+))?$`, "i"));
+        if (!m) return null;
+        const n = m[1] ? mins(m[1], m[2]) : MODES.focus, c = course(m[3]);
+        if (n < 1 || n > 240) return { error: "A focus session can be 1 to 240 minutes." };
+        return { text: `Start focusing${c ? ` on ${c}` : ""}`, when: `${n} min`, run() {
+          if (mode === "focus") logElapsed(false); // time so far counts for the old class
+          if (n !== MODES.focus) { MODES.focus = n; data.durations = Object.fromEntries(Object.keys(DEFAULTS).map((k) => [k, MODES[k]])); }
+          if (c) data.current = c;
+          persist(); setMode("focus"); setRunning(true); draw();
+          return `Focus session started: ${n} min${c ? ` of ${c}` : ""}`;
+        } };
+      },
+    });
+
     ctx.action("start", () => { setMode("focus"); setRunning(true); draw(); }, "Start a focus session");
     draw(); drawStats();
   },

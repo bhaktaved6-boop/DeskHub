@@ -20,6 +20,11 @@ To see developer tools while you build plugins, add `--debug`. Only one copy run
 - **Clock:** the clock floats on your wallpaper at the top left. The thin bar under the date shows how much of the day has passed.
 - **Today and Upcoming:** these list the selected day's events and tasks, then the next 14 days.
 - **Calendar:** click a day to select it. Click the month name to jump back to today.
+- **Tell DeskHub:** the box above Today takes plain sentences and shows what it will do before you press Enter. Click it to see examples.
+  - Calendar and tasks: `add dentist to my calendar Friday 3pm`, `remind me to pay tuition Jan 5`, `add stretch to my tasks every day`.
+  - Monthly: `add pay rent to my tasks on the 1st of every month`, `add club meeting to my calendar every month on the 5th at 6pm`. Items are made a year ahead. Deleting one asks whether to remove only that month or all later ones too.
+  - Plugins: `add Spotify $11.99 a month to my subscriptions, renews Jan 3`, `note: ask about the lab`, `add MATH 152 to my classes in BLOC 164`, `log 30 minutes of MATH 151`, `start a 45 minute focus session`, `pin FAFSA as my deadline`, `set the weather to Austin`.
+  - "My calendar" is DeskHub's own calendar. Nothing is sent to Google Calendar.
 - **Add box:** type `Buy milk` to add a task. Type `3pm Dentist` or `14:30 Standup` to add an event.
 - **Task tools:** ↻ makes a task repeat every day, and ✕ deletes it. Unfinished tasks move to today. Tasks past their due date are tagged **overdue**.
 - **App search:** the 🔍 button on the dock opens a search bar over a blurred background. Type part of a name, like `chr` or `spot`, and press Enter to open the top match. ↑ and ↓ pick another match. Esc, or a click outside the bar, closes it.
@@ -29,7 +34,7 @@ To see developer tools while you build plugins, add `--debug`. Only one copy run
   - **Pinned** shortcuts are ones you add by hand. Right-click one to edit it.
   - Settings → *Put shortcuts back on the desktop* undoes all of this.
 - **Automations:** each automation runs steps at a set time, every N minutes, or when DeskHub starts. A step can open something, run a shortcut, notify you, add a task, run a command, or call a plugin action.
-- **Glass:** Settings has a slider for how much of the wallpaper shows through the cards, plus accent colors.
+- **Glass:** Settings has a slider for how much of the wallpaper shows through the cards, plus accent colors. The rainbow circle opens a color wheel for any color, and the picture circle matches your wallpaper.
 
 ## Letting Claude update it
 Claude and any script can push tasks with due dates, and events, into DeskHub through `deskhub_cli.py`. That script drops JSON into `data/inbox/`, and DeskHub merges it within a second.
@@ -85,6 +90,7 @@ DeskHub.widget({
 - `ctx.every(ms, fn)`: runs `fn` on a timer that is cleared on reload.
 - `ctx.on(event, fn)`: receives events sent by `hub.emit` in Python.
 - `ctx.action(name, fn, label)`: adds a step that automations can use.
+- `ctx.command({ examples, parse(text, { splitDate }) })`: teaches the Tell DeskHub box a phrase. `parse` returns `null` (not mine), `{ error }`, or `{ text, when?, run() }`. Only `run` may change anything, because `parse` runs on every keystroke. Check `if (ctx.command)` first, since older phone versions don't have it.
 - `ctx.peer(id).storage()` and `ctx.peer(id).call(action, args)`: read another plugin's saved data, or call its `plugin.py`.
 - `ctx.modal(html, bind)` and `ctx.closeModal()`: show a dialog. `bind(el)` wires up its buttons.
 - `ctx.hide(true|false)`: hide or show this plugin's card, for example when there is nothing to show.

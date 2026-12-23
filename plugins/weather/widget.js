@@ -76,6 +76,23 @@ DeskHub.widget({
       });
     };
 
+    // "set the weather to Austin"
+    if (ctx.command) ctx.command({
+      examples: ["set the weather to Austin"],
+      parse(text) {
+        const m = text.match(/^(?:set|change|switch)\s+(?:my\s+|the\s+)?weather(?:\s+(?:city|location))?\s+to\s+(.+)$/i);
+        if (!m) return null;
+        return { text: `Show weather for ${m[1]}`, async run() {
+          const [name, ...area] = m[1].split(",").map((x) => x.trim()); // the search takes a city name only
+          const res = (await ctx.call("search", { q: name })) || [];
+          const hit = res.find((r) => area.length && r.name.toLowerCase().includes(area[0].toLowerCase())) || res[0];
+          if (!hit) throw new Error(`no city called “${m[1]}”`);
+          w = await ctx.call("set_location", hit); draw();
+          return `Weather set to ${hit.name}`;
+        } };
+      },
+    });
+
     draw();
     await load();
     ctx.every(10 * 60 * 1000, () => load());

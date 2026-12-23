@@ -74,3 +74,7 @@ button { touch-action: manipulation; }
 .toasts { position: fixed; left: 14px; right: 14px; width: auto; bottom: calc(var(--sab) + 86px); }
 .scrim { position: fixed; }
 .sub-2 { grid-template-columns: 1fr; }
+.accent-row { flex-wrap: wrap; gap: 12px; }
+.accent-row .main { flex: 1 1 100%; }
+.accent-row .swatches { width: 100%; justify-content: space-between; }
+.accent-row .swatch { width: 30px; height: 30px; }

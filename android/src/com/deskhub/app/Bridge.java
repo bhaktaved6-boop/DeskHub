@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
@@ -16,6 +17,7 @@ import android.os.Environment;
 import android.os.StatFs;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.util.Log;
 import android.webkit.JavascriptInterface;
 
 import org.json.JSONObject;
@@ -26,6 +28,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -244,15 +247,28 @@ final class Bridge {
     }
 
     private String wallpaperColor() {
-        if (Build.VERSION.SDK_INT < 27) return "";
-        try {
+        int best = 0;
+        try { // null for many live wallpapers, and on some phones
             WallpaperColors wc = WallpaperManager.getInstance(ctx).getWallpaperColors(WallpaperManager.FLAG_SYSTEM);
-            if (wc == null) return "";
-            int c = wc.getPrimaryColor().toArgb();
-            return String.format("#%06x", c & 0xffffff);
+            if (wc != null) {
+                for (Color c : new Color[]{wc.getPrimaryColor(), wc.getSecondaryColor(), wc.getTertiaryColor()}) {
+                    if (c != null && vivid(c.toArgb()) > vivid(best)) best = c.toArgb();
+                }
+            }
         } catch (Exception e) {
-            return "";
+            Log.w("DeskHub", "wallpaper colors unavailable", e);
         }
+        if (vivid(best) == 0 && Build.VERSION.SDK_INT >= 31) { // the palette Android itself made from the wallpaper
+            try { best = ctx.getColor(android.R.color.system_accent1_300); } catch (Exception ignored) {}
+        }
+        return vivid(best) == 0 ? "" : String.format(Locale.ROOT, "#%06x", best & 0xffffff);
+    }
+
+    /** How colorful a color is; 0 for greys and near-blacks, which have no hue to match. */
+    private static float vivid(int argb) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(argb, hsv);
+        return hsv[1] < 0.15f || hsv[2] < 0.15f ? 0 : hsv[1] * hsv[2];
     }
 
     @SuppressWarnings("unused")

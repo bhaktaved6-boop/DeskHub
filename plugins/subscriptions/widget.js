@@ -117,7 +117,7 @@ DeskHub.widget({
     // Claude/scripts can add or update subscriptions through the inbox:
     //   {"subscriptions": [{"name": "Claude Pro", "price": 20, "cycle": "month", "next": "2027-01-03", "remind": 3}]}
     // Matched by name (case-insensitive); {"name": ..., "remove": true} deletes one.
-    ctx.on("inbox", (list) => {
+    const upsert = (list) => {
       let n = 0;
       for (const x of list || []) {
         if (!x || !x.name) continue;
@@ -128,7 +128,39 @@ DeskHub.widget({
         if (i < 0) data.subs.push(s);
         n++;
       }
-      if (n) { persist(); draw(); remind(); ctx.toast(`Subscriptions: ${n} updated`); }
+      if (n) { persist(); draw(); remind(); }
+      return n;
+    };
+    ctx.on("inbox", (list) => { const n = upsert(list); if (n) ctx.toast(`Subscriptions: ${n} updated`); });
+
+    // "add Spotify to my subscriptions, $11.99 a month, renews Jan 3"
+    if (ctx.command) ctx.command({
+      examples: ["add Spotify $11.99 a month to my subscriptions, renews Jan 3"],
+      parse(text, { splitDate }) {
+        const DEST = /\s+(?:to|in|into)\s+(?:my\s+|the\s+)?subscriptions?\b(?:\s+list)?/i, LEAD = /^(?:(?:add|new)\s+)?(?:an?\s+|new\s+)*subscri(?:ption|be)\b(?:\s+(?:to|for|called)\b)?:?\s*/i;
+        const PRICE = /\$\s?(\d+(?:\.\d{1,2})?)|\b(\d+(?:\.\d{1,2})?)\s*(?:dollars|bucks|usd)\b/i;
+        const CYC = /(?:\b(?:a|an|per|every|each)\s+|\/\s?)(week|month|mo|year|yr)\b|\b(weekly|monthly|yearly|annually|annual)\b/i;
+        const price = text.match(PRICE), cyc = text.match(CYC);
+        const asked = DEST.test(text) || LEAD.test(text);
+        if (!asked && !(price && cyc && !/^(pay|remind|schedule)\b|\b(?:to|on|in)\s+(?:my\s+|the\s+)?(?:calendar|schedule|tasks?|to-?\s?do)/i.test(text))) return null;
+        const rest = text.replace(DEST, " ").replace(LEAD, "").replace(PRICE, " ").replace(CYC, " ")
+          .replace(/^\s*(?:add|put)\s+/i, "").replace(/\b(?:that\s+|which\s+|and\s+)?(?:renews?|renewing|next charge(?: is)?|charges?|billed|starting|starts|due|costs?|for)\b(?=\s|,|$)/gi, " ").replace(/\s*,\s*/g, " ");
+        const d = splitDate(rest);
+        const name = d.text.replace(/\s+/g, " ").replace(/\s+(?:at|on|is|and)$/i, "").trim();
+        if (!name) return { error: "Which subscription? Try “add Spotify $11.99 a month to my subscriptions”." };
+        const word = cyc ? (cyc[1] || cyc[2]).toLowerCase() : "";
+        const x = { name };
+        if (price) x.price = Number(price[1] || price[2]);
+        if (cyc) x.cycle = word[0] === "w" ? "week" : word[0] === "m" ? "month" : "year";
+        if (d.date) x.next = d.date;
+        const old = data.subs.find((s) => s.name.toLowerCase() === name.toLowerCase());
+        const cycle = x.cycle || (old && old.cycle) || "month";
+        return {
+          text: `${old ? "Update " : ""}${old ? old.name : name}${price ? ` · ${money(x.price)}` : ""} ${CYCLE[cycle]}`,
+          when: d.date ? `Renews ${new Date(d.date + "T00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : old ? "" : "No renewal date",
+          run() { if (old) x.name = old.name; upsert([x]); return `${old ? "Updated" : "Added"} subscription: ${x.name}`; },
+        };
+      },
     });
 
     draw(); remind();

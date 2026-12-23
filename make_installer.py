@@ -10,7 +10,10 @@ Only the app is packaged: interface, plugins and core. Personal data stays here:
 data/ (tasks, events, settings, the Canvas connection, the phone pairing code),
 shortcuts/ (your app shortcuts) and the Android project are left out.
 """
+import os
+import re
 import shutil
+import stat
 import zipfile
 from datetime import date
 from pathlib import Path
@@ -43,9 +46,17 @@ desktop, turn off Settings > Collect desktop shortcuts in DeskHub.
 """
 
 
+def clear_readonly(fn, path, exc):
+    """OneDrive marks synced folders read-only, which stops Windows deleting the old build."""
+    if not isinstance(exc, PermissionError):
+        raise exc
+    os.chmod(path, stat.S_IWRITE)
+    fn(path)
+
+
 def main():
     if OUT.exists():
-        shutil.rmtree(OUT)
+        shutil.rmtree(OUT, onexc=clear_readonly)
     app = OUT / "app"
     app.mkdir(parents=True)
     for f in APP_FILES:
@@ -68,6 +79,9 @@ def main():
         for p in sorted(OUT.rglob("*")):
             if p.is_file():
                 z.write(p, Path("DeskHub-Setup") / p.relative_to(OUT))
+    # Same version as the phone app; the named copy goes to Drive and releases.
+    version = re.search(r'versionName="([^"]+)"', (ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")).group(1)
+    shutil.copyfile(zpath, DIST / f"DeskHub-Setup-{version}.zip")
     files = sum(1 for p in OUT.rglob("*") if p.is_file())
     print(f"{files} files -> {zpath} ({zpath.stat().st_size // 1024} KB)")
 

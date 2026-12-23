@@ -124,7 +124,57 @@
     for (const r of state.routines) {
       if (!list.some((it) => it.routine === r.id)) list.push({ id: uid(), text: r.text, done: false, routine: r.id });
     }
+    extendMonthly();
     save();
+  }
+
+  // Monthly items are ordinary tasks and events, made a year ahead, that share
+  // repeat: { every: "month", day, series }. Their ids come from the series and month, so the PC and
+  // phone make identical copies and sync never doubles them.
+  const MONTHS_AHEAD = 12;
+  const monthlyDate = (y, m, day) => keyOf(new Date(y, m, Math.min(day, new Date(y, m + 1, 0).getDate()))); // the 31st becomes the 30th or 28th
+  function extendMonthly() {
+    const now = new Date(), end = now.getFullYear() * 12 + now.getMonth() + MONTHS_AHEAD;
+    for (const bucket of [state.todos, state.events]) {
+      const last = {};
+      for (const [k, items] of Object.entries(bucket)) for (const it of items) {
+        if (it.repeat && it.repeat.every === "month" && (!last[it.repeat.series] || k > last[it.repeat.series].k)) last[it.repeat.series] = { k, it };
+      }
+      for (const { k, it } of Object.values(last)) {
+        const from = fromKey(k);
+        for (let n = from.getFullYear() * 12 + from.getMonth() + 1; n <= end; n++) {
+          const date = monthlyDate(Math.floor(n / 12), n % 12, it.repeat.day);
+          const copy = { id: `${it.repeat.series}-${date.slice(0, 7)}`, text: it.text, repeat: { ...it.repeat } };
+          if (bucket === state.todos) Object.assign(copy, { done: false, due: date }); else copy.time = it.time || "";
+          (bucket[date] = bucket[date] || []).push(copy);
+        }
+      }
+    }
+  }
+  function addMonthly(bucket, date, item) {
+    const series = uid();
+    (bucket[date] = bucket[date] || []).push({ ...item, id: `${series}-${date.slice(0, 7)}`, repeat: { every: "month", day: item.day || fromKey(date).getDate(), series } });
+    delete bucket[date][bucket[date].length - 1].day;
+    extendMonthly(); save(); renderAll();
+  }
+  // Remove one month, or this one and everything after it. Earlier ones stay, but no longer repeat.
+  function deleteMonthly(bucket, date, item) {
+    const drop = (k, test) => { bucket[k] = bucket[k].filter((x) => !test(x)); if (!bucket[k].length) delete bucket[k]; };
+    const inSeries = (x) => x.repeat && x.repeat.series === item.repeat.series;
+    openModal(`
+      <h3>${esc(item.text)}</h3>
+      <p class="hint">This repeats every month. What should be deleted?</p>
+      <div class="modal-foot"><button class="btn" id="rm-cancel">Cancel</button>
+        <div><button class="btn" id="rm-one">Only this month</button> <button class="btn primary" id="rm-all">This and all later</button></div></div>`, (el) => {
+      $("#rm-cancel", el).onclick = closeModal;
+      $("#rm-one", el).onclick = () => { drop(date, (x) => x.id === item.id); save(); renderAll(); closeModal(); };
+      $("#rm-all", el).onclick = () => {
+        for (const k of Object.keys(bucket)) {
+          if (k >= date) drop(k, inSeries); else for (const x of bucket[k]) if (inSeries(x)) delete x.repeat;
+        }
+        save(); renderAll(); closeModal(); toast("Removed this one and all later months");
+      };
+    });
   }
 
   function addTodo(text, date = selected) {
@@ -173,10 +223,7 @@
     take(/\s(tomorrow|tmrw|tmr)\b/i, () => { date = shift(1); }) ||
     take(/\sin\s+(\d{1,3})\s+(day|days|week|weeks)\b/i, (m) => { date = shift(Number(m[1]) * (/week/i.test(m[2]) ? 7 : 1)); }) ||
     take(/\snext\s+week\b/i, () => { date = shift(7); }) ||
-    take(/\s(?:(next|this)\s+)?(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(?:day|nesday|urday|sday)?\b/i, (m) => {
-      const want = DAYS.indexOf(m[2].slice(0, 3).toLowerCase());
-      date = shift((want - base.getDay() + 7) % 7 || 7); // the coming one, never today
-    }) ||
+    // A written-out date beats a weekday name
     take(/\s(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/i, (m) => {
       const d = new Date(base.getFullYear(), MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()), Number(m[2]));
       if (d < base) d.setFullYear(d.getFullYear() + 1);
@@ -187,7 +234,13 @@
       const d = new Date(y, Number(m[1]) - 1, Number(m[2]));
       if (!m[3] && d < base) d.setFullYear(d.getFullYear() + 1);
       date = d;
+    }) ||
+    take(/\s(?:(next|this)\s+)?(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(?:day|nesday|urday|sday)?\b/i, (m) => {
+      const want = DAYS.indexOf(m[2].slice(0, 3).toLowerCase());
+      date = shift((want - base.getDay() + 7) % 7 || 7); // the coming one, never today
     });
+    // "Friday Jan 8": the date decides, so the day name is just extra. ("SAT prep Jan 12" keeps its SAT.)
+    if (date) s = s.replace(/\s(?:on\s+)?(?:sun|mon|tues|wednes|thurs|fri|satur)day\b,?/i, " ");
 
     let text = s.replace(/\s(due|by|before|on|at)\s*(?=\s|$)/gi, " ").replace(/\s+/g, " ").trim().replace(/[,;:\-]+$/, "").trim();
     if (!text) return null;
@@ -236,6 +289,146 @@
     const [h, m] = t.split(":").map(Number);
     return `${h % 12 || 12}:${pad(m)} ${h >= 12 ? "PM" : "AM"}`;
   };
+
+  // ---------------------------------------------------------------- Tell DeskHub (command box)
+  // A sentence goes to the first plugin that understands it (ctx.command), otherwise to the
+  // calendar or task list. interpret() only works out what would happen; nothing changes until run().
+  // Returns null (empty), { error }, or { kind, text, when?, run() } where run() may return a message.
+  const commands = {}; // plugin id -> [{ examples, parse }]
+  const CORE_EXAMPLES = ["add dentist to my calendar Friday 3pm", "remind me to pay tuition Jan 5", "add stretch to my tasks every day", "add pay rent to my tasks on the 1st of every month"];
+  const relDay = (k) => k === todayKey() ? "Today" : k === addDays(todayKey(), 1) ? "Tomorrow" : fromKey(k).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+
+  // Things people say that parseQuickAdd doesn't know: time ranges, "at 3", "the 5th".
+  function tidyWhen(s, isEvent) {
+    let until = "";
+    s = s.replace(/\b(?:from\s+)?(\d{1,2})(:\d{2})?\s*(am|pm)?\s*(?:-|–|to|until|till)\s*(\d{1,2})(:\d{2})?\s*(am|pm)\b/i, (m, h1, m1, a1, h2, m2, a2) => {
+      const a = Number(h1) % 12, b = Number(h2) % 12;
+      const ap = a1 || (a > b ? (/pm/i.test(a2) ? "am" : "pm") : a2); // "11-1pm" starts in the morning
+      until = `${Number(h2)}${m2 || ""} ${a2.toUpperCase()}`;
+      return `${h1}${m1 || ""}${ap}`;
+    });
+    if (isEvent && !/\d\s*(am|pm)\b|\d:\d{2}|\bnoon\b/i.test(s)) {
+      s = s.replace(/\bat\s+(\d{1,2})(?=\s|$)/i, (m, h) => (Number(h) >= 1 && Number(h) <= 12 ? `at ${h}${Number(h) >= 8 && Number(h) < 12 ? "am" : "pm"}` : m));
+    }
+    s = s.replace(/\b(?:on\s+)?the\s+(\d{1,2})(?:st|nd|rd|th)\b/i, (m, n) => {
+      const now = new Date(), day = Number(n);
+      for (let i = day >= now.getDate() ? 0 : 1; i < 13; i++) {
+        const d = new Date(now.getFullYear(), now.getMonth() + i, day);
+        if (day >= 1 && d.getDate() === day) return `${d.getMonth() + 1}/${day}/${d.getFullYear()}`; // skips months without that day
+      }
+      return m;
+    });
+    return { s, until };
+  }
+  // For plugins: pull a date out of a sentence. { text, date: "YYYY-MM-DD" or null }
+  const splitDate = (raw) => {
+    const p = parseQuickAdd(tidyWhen("x " + raw, false).s);
+    if (!p) return { text: raw, date: null };
+    return { text: p.text.replace(/^x\s*/i, ""), date: p.kind === "event" || p.due ? p.date : null };
+  };
+
+  function interpretCore(s) {
+    let kind = null, dest = null, m;
+    // Where to: "... to my calendar", "... on the to-do list"
+    s = s.replace(/\s+(?:to|on|onto|in|into)\s+(?:my\s+|the\s+)?(calendar|schedule|events?|exams?|deadlines?|to-?\s?dos?(?:\s+list)?|tasks?(?:\s+list)?)(?=\s|$)/i, (all, d) => { dest = d.toLowerCase(); return " "; });
+    if (dest) kind = /^(cal|sch|ev|ex)/.test(dest) ? "event" : "task";
+    // What to do: "add", "schedule", "remind me to"
+    if ((m = s.match(/^\s*(?:schedule|book)\s+(.+)$/i))) { s = m[1]; kind = kind || "event"; }
+    else if ((m = s.match(/^\s*remind\s+me\s+(?:to\s+|about\s+)?(.+)$/i))) s = m[1];
+    else s = s.replace(/^\s*(?:add|put|create|make|new)\s+/i, "");
+    if ((m = s.match(/^\s*(?:an?\s+)?(?:new\s+)?(event|task|to-?do|reminder)\b\s*(?:called|named|for|to|:)?\s+(.+)$/i))) { kind = kind || (/event/i.test(m[1]) ? "event" : "task"); s = m[2]; }
+
+    const MONTHLY = /\b(?:repeat(?:s|ing)?\s+)?(?:of\s+)?(?:(?:every|each)\s+month|monthly)\b/i, monthly = MONTHLY.test(s);
+    let lastDay = false;
+    if (monthly) {
+      s = s.replace(/\b(?:on\s+)?(?:the\s+)?last\s+day\b/i, () => { lastDay = true; return " "; }).replace(MONTHLY, " ").replace(/\b(?:starting|beginning)\b/i, " ");
+      if (lastDay) { const d = new Date(); s += ` ${d.getMonth() + 1}/${new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()}`; }
+    }
+    const daily = /\b(every\s?day|daily)\b/i.test(s);
+    if (daily) s = s.replace(/\b(every\s?day|daily)\b/i, " ");
+    else if (/\bevery\s+(other|week|year|mon|tue|wed|thu|fri|sat|sun|\d)/i.test(s)) return { error: "Things can repeat every month, and tasks can repeat every day. Other repeats aren't available yet." };
+
+    const { s: tidy, until } = tidyWhen(s, kind !== "task");
+    const p = parseQuickAdd(tidy);
+    if (!p) return { error: "What should I add?" };
+    let text = p.text.replace(/^(an?|the)\s+(?=\S)/i, "");
+    text = text[0].toUpperCase() + text.slice(1);
+    if (daily) {
+      if (kind === "event" || p.kind === "event") return { error: "Calendar events can repeat every month, but not every day. Leave out the time to add it as a daily task." };
+      return { kind: "Daily task", text, when: "Every day", run: () => {
+        const r = { id: uid(), text }; state.routines.push(r); ensureToday(); renderAll();
+        return `Added daily task: ${text}`;
+      } };
+    }
+    if (dest && dest.startsWith("deadline") && !p.due && p.kind !== "event") return { error: "When is it due? Add a date, like “Jan 20”." };
+    if (dest && dest.startsWith("exam") && !/\b(exam|midterm|final|finals|test|quiz)\b/i.test(text)) text += " exam";
+    // A time only fits on an event, unless they asked for the task list: then it stays in the text.
+    if (kind === "event" || (p.kind === "event" && kind !== "task")) {
+      const time = p.time || "", name = until ? `${text} (until ${until})` : text;
+      return { kind: "Calendar", text: name, when: `${relDay(p.date)}, ${fmtTime(time)}${monthly ? " · monthly" : ""}`, run: () => {
+        if (monthly) { addMonthly(state.events, p.date, { text: name, time, day: lastDay ? 31 : 0 }); return `Added to your calendar every month from ${relDay(p.date)}: ${name}`; }
+        (state.events[p.date] = state.events[p.date] || []).push({ id: uid(), text: name, time });
+        save(); renderAll();
+        return `Added to your calendar: ${name}, ${relDay(p.date)}${time ? " " + fmtTime(time) : ""}`;
+      } };
+    }
+    const due = p.kind === "event" ? p.date : p.due;
+    if (p.kind === "event") text += ` (${fmtTime(p.time)})`;
+    if (monthly) {
+      const first = due || todayKey();
+      return { kind: "Monthly task", text, when: `From ${relDay(first)}`, run: () => {
+        addMonthly(state.todos, first, { text, done: false, due: first, day: lastDay ? 31 : 0 });
+        return `Added monthly task from ${relDay(first)}: ${text}`;
+      } };
+    }
+    return { kind: "Task", text, when: due ? `Due ${relDay(due)}` : "Today", run: () => {
+      const day = due || todayKey();
+      (state.todos[day] = state.todos[day] || []).push({ id: uid(), text, done: false, due: due || null });
+      save(); renderAll();
+      return `Added task: ${text}${due ? `, due ${relDay(due)}` : ""}`;
+    } };
+  }
+  function interpret(raw) {
+    const s = String(raw || "").trim().replace(/^(?:hey\s+|ok\s+)?deskhub[,:]?\s+/i, "").replace(/^(?:please|can you|could you)\s+/i, "").replace(/[.!?]+$/, "").replace(/\s+please$/i, "").trim();
+    if (!s) return null;
+    if (/^(add|put|create|make|new|schedule|book|remind me)(\s+to)?$/i.test(s)) return { error: "What should I add?" };
+    if (/^(delete|remove|clear)\b.*\b(calendar|schedule|tasks?|to-?dos?|notes?|subscriptions?|classes)$/i.test(s)) return { error: "I can only add things here. Use the ✕ on the item to delete it." };
+    for (const p of plugins) for (const c of commands[p.id] || []) {
+      try { const r = c.parse(s, { splitDate }); if (r) return { kind: p.name, ...r }; } catch (e) { console.error(p.id, e); }
+    }
+    // "add x to games": a plugin by name that has nothing to add to, or is switched off
+    const named = plugins.find((p) => new RegExp(`\\s(?:to|in|into|on)\\s+(?:my\\s+|the\\s+)?${p.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s+(?:card|plug-?in))?$`, "i").test(s));
+    if (named) return { error: !pluginEnabled(named.id) ? `${named.name} is turned off. Turn it on in Plugins first.` : commands[named.id] ? `I didn't get that. Try “${commands[named.id][0].examples[0]}”.` : `${named.name} fills itself in, so nothing can be added to it here.` };
+    return interpretCore(s);
+  }
+  function previewTell() {
+    const box = $("#tellPreview"), v = $("#tellInput").value;
+    const r = interpret(v);
+    if (r) {
+      box.innerHTML = r.error ? `<span class="tell-err">${esc(r.error)}</span>`
+        : `<span class="qa-kind">${esc(r.kind)}</span><span class="tell-text">${esc(r.text)}</span>${r.when ? `<span class="qa-when">${esc(r.when)}</span>` : ""}`;
+    } else {
+      const ex = [...CORE_EXAMPLES, ...plugins.flatMap((p) => (commands[p.id] || []).flatMap((c) => (c.examples || []).slice(0, 1)))];
+      box.innerHTML = ex.map((x) => `<button type="button" class="chip" data-ex="${esc(x)}">${esc(x)}</button>`).join("");
+    }
+    box.classList.toggle("hints", !r);
+    box.classList.toggle("show", !!r || document.activeElement === $("#tellInput"));
+  }
+  let telling = false;
+  async function submitTell() {
+    if (telling) return;
+    const inp = $("#tellInput"), sent = inp.value, r = interpret(sent);
+    if (!r) return inp.focus();
+    if (r.error) return previewTell();
+    telling = true;
+    try {
+      const msg = await r.run();
+      toast(msg || `${r.kind}: ${r.text}`);
+      if (inp.value === sent) inp.value = ""; // keep anything typed while it ran
+    } catch (e) { toast(`Couldn't do that: ${e.message || e}`, true); }
+    telling = false;
+    previewTell();
+  }
 
   // ---------------------------------------------------------------- inbox (Claude, scripts, automations)
   function applyInbox(d) {
@@ -320,6 +513,7 @@
     const tk = todayKey();
     let tags = "";
     if (t.routine) tags += '<span class="tag">↻ daily</span>';
+    if (t.repeat) tags += '<span class="tag">↻ monthly</span>';
     if (t.due && t.due < tk && !t.done) tags += `<span class="tag overdue">overdue · ${shortDate(t.due)}</span>`;
     else if (t.carried && !t.due && !t.done) tags += `<span class="tag">from ${shortDate(t.from || tk)}</span>`;
     tags += srcTag(t);
@@ -335,7 +529,7 @@
     const events = (state.events[selected] || []).slice().sort((a, b) => (a.time || "").localeCompare(b.time || ""));
     $("#eventList").innerHTML = events.map((e) => `
       <li class="event" data-id="${e.id}">
-        <span class="t">${fmtTime(e.time)}</span><span class="n">${esc(e.text)}${srcTag(e)}</span>
+        <span class="t">${fmtTime(e.time)}</span><span class="n">${esc(e.text)}${e.repeat ? ' <span class="tag">↻ monthly</span>' : ""}${srcTag(e)}</span>
         <span class="row-tools"><button class="icon-btn" data-act="del-event" title="Delete">${ICON.x}</button></span>
       </li>`).join("");
 
@@ -348,7 +542,7 @@
         <button class="check" data-act="toggle">${ICON.check}</button>
         <span class="txt">${esc(t.text)}${taskTags(t)}</span>
         <span class="row-tools">
-          <button class="icon-btn ${t.routine ? "on" : ""}" data-act="repeat" title="Repeat every day">${ICON.repeat}</button>
+          <button class="icon-btn ${t.routine || t.repeat ? "on" : ""}" data-act="repeat" title="${t.repeat ? "Repeats every month" : "Repeat every day"}">${ICON.repeat}</button>
           <button class="icon-btn" data-act="del" title="Delete">${ICON.x}</button>
         </span>
       </li>`).join("") : `<li class="empty">Nothing planned. Add a task below.</li>`;
@@ -387,6 +581,9 @@
     const id = btn.closest("[data-id]").dataset.id;
     const list = state.todos[selected] || [];
     const t = list.find((x) => x.id === id);
+    if (t && t.repeat && btn.dataset.act !== "toggle") return deleteMonthly(state.todos, selected, t);
+    const ev = btn.dataset.act === "del-event" && (state.events[selected] || []).find((x) => x.id === id);
+    if (ev && ev.repeat) return deleteMonthly(state.events, selected, ev);
     switch (btn.dataset.act) {
       case "toggle": t.done = !t.done; break;
       case "del": state.todos[selected] = list.filter((x) => x.id !== id); break;
@@ -857,6 +1054,8 @@
       events: (date) => JSON.parse(JSON.stringify(state.events[date || todayKey()] || [])),
       on: (event, fn) => (listeners[p.id] = listeners[p.id] || []).push({ event, fn }),
       action: (name, fn, label) => ((jsActions[p.id] = jsActions[p.id] || {})[name] = { fn, label: label || name }),
+      // Teach the "Tell DeskHub" box a phrase. parse(text, { splitDate }) returns null or { text, when?, run }.
+      command: (def) => (commands[p.id] = commands[p.id] || []).push(def),
       every: (ms, fn) => { const t = setInterval(fn, ms); timers.push(t); return t; },
       _cleanup: () => timers.forEach(clearInterval),
     };
@@ -867,6 +1066,7 @@
     mounted.length = 0;
     for (const k of Object.keys(jsActions)) delete jsActions[k];
     for (const k of Object.keys(listeners)) delete listeners[k];
+    for (const k of Object.keys(commands)) delete commands[k];
     $$("style[data-plugin]").forEach((s) => s.remove());
     $$(".plugin-col").forEach((c) => (c.innerHTML = ""));
 
@@ -962,19 +1162,86 @@
     });
   }
 
-  // Accent that follows the wallpaper (Settings → the rainbow swatch). Python caches the color per wallpaper file.
+  // ---------------------------------------------------------------- color wheel
+  // Drawn in the page, because the system color dialog doesn't open over DeskHub on either device.
+  // Angle is the hue, distance from the middle the saturation, the slider the lightness.
+  function hexToHsl(hex) {
+    const n = parseInt(hex.slice(1), 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2;
+    if (!d) return { h: 0, s: 0, l: l * 100 };
+    const h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return { h: h * 60, s: (d / (1 - Math.abs(2 * l - 1))) * 100, l: l * 100 };
+  }
+  function hslToHex({ h, s, l }) {
+    s /= 100; l /= 100;
+    const f = (n) => { const k = (n + h / 30) % 12; return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+    return "#" + [f(0), f(8), f(4)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
+  }
+  const MIN_L = 40, MAX_L = 88; // darker or lighter than this disappears on the glass
+  function pickColor() {
+    const s = state.settings;
+    const c = hexToHsl(s.accent);
+    c.l = Math.min(MAX_L, Math.max(MIN_L, c.l));
+    openModal(`
+      <h3>Pick a color</h3>
+      <div class="cw">
+        <div class="cw-wheel" id="cw-wheel"><span class="cw-dot" id="cw-dot"></span></div>
+        <label class="cw-light">Brightness<input type="range" id="cw-l" min="${MIN_L}" max="${MAX_L}" step="1"></label>
+        <div class="cw-row"><span class="cw-now" id="cw-now"></span><input id="cw-hex" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Color code"><button class="text-btn" id="cw-rand">Random</button></div>
+      </div>
+      <div class="modal-foot"><span></span><div><button class="btn" id="cw-cancel">Cancel</button> <button class="btn primary" id="cw-save">Use this color</button></div></div>`, (el) => {
+      const wheel = $("#cw-wheel", el), dot = $("#cw-dot", el), hexBox = $("#cw-hex", el), light = $("#cw-l", el);
+      const draw = (typing) => {
+        const hex = hslToHex(c), a = (c.h * Math.PI) / 180;
+        wheel.style.setProperty("--l", `${c.l}%`);
+        dot.style.left = `${50 + Math.sin(a) * c.s / 2}%`;
+        dot.style.top = `${50 - Math.cos(a) * c.s / 2}%`;
+        dot.style.background = $("#cw-now", el).style.background = hex;
+        light.value = c.l;
+        if (!typing) hexBox.value = hex;
+      };
+      const at = (e) => {
+        const r = wheel.getBoundingClientRect(), x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2;
+        c.h = (Math.atan2(x, -y) * 180 / Math.PI + 360) % 360;
+        c.s = Math.min(100, (Math.hypot(x, y) / (r.width / 2)) * 100);
+        draw();
+      };
+      let dragging = false;
+      wheel.onpointerdown = (e) => { e.preventDefault(); dragging = true; try { wheel.setPointerCapture(e.pointerId); } catch {} at(e); };
+      wheel.onpointermove = (e) => { if (dragging) at(e); };
+      wheel.onpointerup = wheel.onpointercancel = () => { dragging = false; };
+      light.oninput = () => { c.l = Number(light.value); draw(); };
+      hexBox.oninput = () => {
+        const m = hexBox.value.trim().match(/^#?([0-9a-f]{6})$/i);
+        if (!m) return;
+        Object.assign(c, hexToHsl("#" + m[1])); c.l = Math.min(MAX_L, Math.max(MIN_L, c.l)); draw(true);
+      };
+      hexBox.onblur = () => draw();
+      $("#cw-rand", el).onclick = () => { Object.assign(c, { h: Math.random() * 360, s: 55 + Math.random() * 45, l: 58 + Math.random() * 16 }); draw(); };
+      $("#cw-cancel", el).onclick = closeModal;
+      $("#cw-save", el).onclick = () => { s.accentAuto = false; s.accent = hslToHex(c); applySettings(); save(); closeModal(); renderSettings(); };
+      draw();
+    });
+  }
+
+  // Accent that follows the wallpaper (Settings → the picture swatch). Python caches the color per wallpaper file.
+  let wallpaperMiss = false;
   async function matchWallpaper(force) {
     if (!state.settings.accentAuto || !hasPy() || !window.pywebview.api.wallpaper_color) return;
     let c = null;
-    try { c = await api.wallpaper_color(); } catch { return; }
+    try { c = await api.wallpaper_color(); } catch {}
+    wallpaperMiss = !c;
     if (c && (force || c !== state.settings.accent)) {
       state.settings.accent = c; applySettings(); save();
       if (!force) toast("Accent matched to your new wallpaper");
     }
+    return c;
   }
   function applySettings() {
     const s = state.settings;
     document.documentElement.style.setProperty("--accent", s.accent);
+    const n = parseInt(s.accent.slice(1), 16); // dark text on light accents, white on dark ones
+    document.documentElement.style.setProperty("--accent-ink", (n >> 16) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114 > 120 ? "#1b1309" : "#ffffff");
     document.documentElement.style.setProperty("--glass-a", s.glass ?? 0.55);
   }
   async function renderSettings() {
@@ -987,9 +1254,10 @@
       <div class="row"><div class="main"><div class="title">${title}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div>
       <span class="switch ${s[key] ? "on" : ""}" data-key="${key}"></span></div>`;
     const act = (key, title, sub, color) => `<div class="row clickable" data-do="${key}"><div class="main"><div class="title"${color ? ` style="color:${color}"` : ""}>${title}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div></div>`;
+    const custom = !s.accentAuto && !ACCENTS.includes(s.accent);
     const accentRows = `
-      <div class="row"><div class="main"><div class="title">Accent color</div></div>
-        <div class="swatches"><button class="swatch auto ${s.accentAuto ? "on" : ""}" data-accent="auto" title="Match my wallpaper" style="--wp:${s.accentAuto ? s.accent : "transparent"}"></button>${ACCENTS.map((c) => `<button class="swatch ${!s.accentAuto && c === s.accent ? "on" : ""}" data-accent="${c}" style="background:${c}"></button>`).join("")}</div></div>
+      <div class="row accent-row"><div class="main"><div class="title">Accent color</div><div class="sub">${s.accentAuto ? (wallpaperMiss ? "Couldn't read your wallpaper's color" : "Matching your wallpaper") : custom ? "Your own color" : "Tap the wheel for any color"}</div></div>
+        <div class="swatches"><button class="swatch auto ${s.accentAuto ? "on" : ""}" data-accent="auto" title="Match my wallpaper" aria-label="Match my wallpaper"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg></button>${ACCENTS.map((c) => `<button class="swatch ${!s.accentAuto && c === s.accent ? "on" : ""}" data-accent="${c}" style="background:${c}"></button>`).join("")}<button class="swatch wheel ${custom ? "on" : ""}" data-accent="pick" title="Pick any color" aria-label="Pick any color" style="--wp:${custom ? s.accent : "transparent"}"></button></div></div>
       <div class="row"><div class="main"><div class="title">Glass darkness</div><div class="sub">How much of the wallpaper shows through cards</div></div>
         <input type="range" id="glassRange" min="0.15" max="0.9" step="0.05" value="${s.glass ?? 0.55}"></div>`;
     if (PHONE) {
@@ -1013,11 +1281,7 @@
     }
     const ps = await api.sync_info().catch(() => null);
     const phoneRow = ps ? act("phoneSync", "Phone sync", ps.error ? `⚠ ${esc(ps.error)}` : `${esc((ps.addresses || [])[0] || "this PC")} · code ${esc(ps.code)}${ps.lastSync ? " · last synced " + new Date(ps.lastSync * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : ""}`) : "";
-    $("#settingsList").innerHTML = `${phoneRow}
-      <div class="row"><div class="main"><div class="title">Accent color</div></div>
-        <div class="swatches"><button class="swatch auto ${s.accentAuto ? "on" : ""}" data-accent="auto" title="Match my wallpaper" style="--wp:${s.accentAuto ? s.accent : "transparent"}"></button>${ACCENTS.map((c) => `<button class="swatch ${!s.accentAuto && c === s.accent ? "on" : ""}" data-accent="${c}" style="background:${c}"></button>`).join("")}</div></div>
-      <div class="row"><div class="main"><div class="title">Glass darkness</div><div class="sub">How much of the wallpaper shows through cards</div></div>
-        <input type="range" id="glassRange" min="0.15" max="0.9" step="0.05" value="${s.glass ?? 0.55}"></div>
+    $("#settingsList").innerHTML = `${phoneRow}${accentRows}
       ${sw("startup", "Start with Windows")}
       ${sw("collectDesktop", "Collect desktop shortcuts", "New shortcuts on the desktop move into the drawer")}
       ${sw("hideIcons", "Hide desktop icons", "Same as desktop right-click › View › Show desktop icons")}
@@ -1087,6 +1351,15 @@
       else addTodo(text);
       $("#addInput").value = "";
     };
+    // command box
+    if (PHONE) $("#tellInput").placeholder = "Tell DeskHub what to add…";
+    $("#tellForm").onsubmit = (e) => { e.preventDefault(); submitTell(); };
+    $("#tellInput").oninput = previewTell;
+    $("#tellInput").onfocus = previewTell;
+    $("#tellInput").onblur = previewTell;
+    $("#tellPreview").onmousedown = (e) => e.preventDefault(); // keep the keyboard up when an example is tapped
+    $("#tellPreview").onclick = (e) => { const b = e.target.closest("[data-ex]"); if (b) { $("#tellInput").value = b.dataset.ex; previewTell(); $("#tellInput").focus(); } };
+
     $("#eventList").onclick = onDayClick;
     $("#todoList").onclick = onDayClick;
 
@@ -1205,7 +1478,16 @@
       const s = state.settings;
       const acc = e.target.closest("[data-accent]");
       if (acc) {
-        if (acc.dataset.accent === "auto") { s.accentAuto = true; return matchWallpaper(true).then(renderSettings); }
+        if (acc.dataset.accent === "pick") return pickColor();
+        if (acc.dataset.accent === "auto") {
+          const was = s.accentAuto;
+          s.accentAuto = true;
+          if (!(await matchWallpaper(true))) { // don't claim to match while keeping the old color
+            s.accentAuto = was;
+            toast("Couldn't find a color in your wallpaper. Try the color wheel.", true);
+          }
+          save(); return renderSettings();
+        }
         s.accentAuto = false; s.accent = acc.dataset.accent; applySettings(); renderSettings(); return save();
       }
       const sw = e.target.closest("[data-key]");

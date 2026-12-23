@@ -48,6 +48,18 @@ DeskHub.widget({
       el.title = `${t.text}, due ${new Date(t.due + "T00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}${data.pinned ? " (pinned)" : ""}. Click to choose which deadline shows.`;
     };
 
+    // "pin FAFSA as my big deadline" (adding a new one is a task with a due date)
+    if (ctx.command) ctx.command({
+      examples: ["pin FAFSA as my deadline"],
+      parse(text) {
+        const m = text.match(/^(?:pin|set|make|show)\s+(.+?)\s+(?:as\s+|to\s+)?(?:my\s+|the\s+)?(?:big\s+)?deadline$/i);
+        if (!m) return null;
+        const q = m[1].toLowerCase(), t = deadlines().find((x) => x.text.toLowerCase().includes(q));
+        if (!t) return { error: `No task with a due date matches “${m[1]}”. Add it first, like “${m[1]} due Jan 20”.` };
+        return { text: `Pin ${t.text}`, run() { data.pinned = keyFor(t); ctx.storage.set(data); draw(); return `Pinned: ${t.text}`; } };
+      },
+    });
+
     el.classList.add("click");
     el.onclick = () => {
       const list = deadlines();

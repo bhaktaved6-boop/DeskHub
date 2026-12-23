@@ -106,6 +106,27 @@ DeskHub.widget({
       });
     };
 
+    // "add MATH 152 to my classes in BLOC 164", "MATH 152 is in BLOC 164", "set walk time to 10 minutes"
+    if (ctx.command) ctx.command({
+      examples: ["add MATH 152 to my classes in BLOC 164"],
+      parse(text) {
+        const w = text.match(/^(?:set\s+)?(?:my\s+)?walk(?:ing)?\s+time\s+(?:to|is)\s+(\d{1,2})\s*(?:min(?:ute)?s?)?$/i);
+        if (w) return { text: `Walk time: ${Number(w[1])} min`, run() { data.walk = Math.min(90, Number(w[1])); persist(); draw(); return `Walk time is now ${data.walk} min`; } };
+        const CODE = "([a-z]{3,4})[\\s-]?(\\d{3})";
+        const m = text.match(new RegExp(`^add\\s+(?:class\\s+|course\\s+)?${CODE}\\s+to\\s+(?:my\\s+)?(?:classes|class list|courses)(?:\\s+(?:in|at)\\s+(?:room\\s+)?(.+))?$`, "i"))
+          || text.match(new RegExp(`^add\\s+(?:a\\s+|my\\s+)?(?:class|course)\\s+${CODE}(?:\\s+(?:in|at)\\s+(?:room\\s+)?(.+))?$`, "i"))
+          || text.match(new RegExp(`^${CODE}\\s+(?:is|meets)\\s+(?:now\\s+)?in\\s+(?:room\\s+)?([a-z]+\\s?\\d+\\w*)$`, "i"));
+        if (!m) return null;
+        const c = `${m[1]} ${m[2]}`.toUpperCase(), room = (m[3] || "").trim().toUpperCase();
+        return { text: c, when: room, run() {
+          if (!data.classes.includes(c) && !data.extra.includes(c)) data.extra.push(c);
+          if (room) data.rooms[c] = room;
+          persist(); draw();
+          return `Classes: ${c}${room ? ` in ${room}` : " added"}`;
+        } };
+      },
+    });
+
     learn();
     await draw();
     ctx.every(30 * 1000, draw);

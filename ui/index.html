@@ -19,6 +19,16 @@
     <!-- Small pills under the clock: plugins with "column": "clock" (weather, next class, deadline, now playing) -->
     <div class="plugin-col clock-row" data-col="clock"></div>
 
+    <!-- Tell DeskHub: plain-English commands, sent to the calendar, tasks or a plugin -->
+    <form id="tellForm" class="card tell" autocomplete="off">
+      <div class="tell-row">
+        <svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16v4M17 18h4"/></svg>
+        <input id="tellInput" placeholder="Tell DeskHub… “add dentist to my calendar Friday 3pm”" spellcheck="false" enterkeyhint="send">
+        <button class="icon-btn accent" type="submit" title="Do it"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+      </div>
+      <div class="tell-preview" id="tellPreview"></div>
+    </form>
+
     <div class="card day">
       <div class="card-head">
         <h2 id="dayTitle">Today</h2>

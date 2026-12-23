@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import zipfile
@@ -116,12 +117,20 @@ def build_icons(res):
 
 
 # ------------------------------------------------------------------ build
+def clear_readonly(fn, path, exc):
+    """OneDrive marks synced folders read-only, which stops Windows deleting the old build."""
+    if not isinstance(exc, PermissionError):
+        raise exc
+    os.chmod(path, stat.S_IWRITE)
+    fn(path)
+
+
 def main():
     for p in (ANDROID_JAR, BT):
         if not p.exists():
             sys.exit(f"Missing {p}. Install the Android SDK (platforms;android-34, build-tools;34.0.0).")
     if OUT.exists():
-        shutil.rmtree(OUT)
+        shutil.rmtree(OUT, onexc=clear_readonly)
     OUT.mkdir()
     n = build_assets(OUT / "assets")
     build_icons(OUT / "icon-res")
@@ -159,6 +168,8 @@ def main():
     run(tool("apksigner"), "sign", "--ks", ks, "--ks-pass", "pass:android", "--key-pass", "pass:android",
         "--ks-key-alias", "deskhub", "--out", apk, OUT / "aligned.apk")
     run(tool("apksigner"), "verify", apk)
+    version = re.search(r'versionName="([^"]+)"', (HERE / "AndroidManifest.xml").read_text(encoding="utf-8")).group(1)
+    shutil.copyfile(apk, OUT / f"DeskHub-{version}.apk")  # the named copy that goes to Drive and releases
     print(f"built {apk} ({apk.stat().st_size // 1024} KB)")
 
     if "--install" in sys.argv:
