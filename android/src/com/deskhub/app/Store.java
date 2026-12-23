@@ -16,10 +16,8 @@ import java.nio.charset.StandardCharsets;
 final class Store {
     private Store() {}
 
-    static final String CLAUDE_KEY = "claude.key"; // kept out of Android's cloud backup
-
     static File file(Context c, String name) {
-        return new File(name.startsWith(CLAUDE_KEY) ? c.getNoBackupFilesDir() : c.getFilesDir(), name);
+        return new File(c.getFilesDir(), name);
     }
 
     static synchronized String read(Context c, String name) {

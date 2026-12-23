@@ -9,8 +9,6 @@ PyQt6_sip==13.13.2
 PyQt6-WebEngine==6.140.1
 PyQt6-WebEngine-Qt6==6.140.1
 pillow==13.0.0
-# Looser wording in the Tell DeskHub box (only used once you add an API key)
-anthropic==2.25.0
 # Now playing (Windows media controls)
 winrt-runtime==4.2.1
 winrt-Windows.Foundation==4!10.0.28000.3231

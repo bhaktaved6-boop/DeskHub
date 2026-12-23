@@ -269,20 +269,6 @@
     return "#" + [f(h + 1 / 3), f(h), f(h - 1 / 3)].map((x) => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
   }
 
-  // ---------------------------------------------------------------- Claude (same job as claude_ask.py on the PC)
-  // Plain HTTP because the app has no package manager to bring in Anthropic's SDK.
-  async function claudeHttp(key, method, path, body, betas) {
-    const headers = { "x-api-key": key, "anthropic-version": "2026-10-21", "Content-Type": "application/json" };
-    if (betas) headers["anthropic-beta"] = betas.join(",");
-    const r = await javaAsync("http", { method, url: "https://api.anthropic.com/v1/" + path, body: body ? JSON.stringify(body) : null, headers });
-    if (!r || !r.status) throw new Error("Couldn't reach Claude. Check your internet connection.");
-    const data = parse(r.body, null);
-    if (r.status === 401) throw new Error("Anthropic didn't accept that API key.");
-    if (r.status === 429) throw new Error("Claude is busy or you've hit your rate limit. Try again in a minute.");
-    if (r.status >= 400) throw new Error(`Claude: ${(data && data.error && data.error.message) || "error " + r.status}`);
-    return data;
-  }
-
   // ---------------------------------------------------------------- the api app.js calls
   const groups = () => parse(A.appGroups(), {}) || {};
   let startupRan = false;
@@ -342,25 +328,6 @@
         return true;
       },
       sync_now: async () => syncNow(false),
-      async claude_status() { const k = A.claudeKey(); return { on: !!k, tail: k.slice(-4) }; },
-      async claude_set_key(key, model) {
-        key = String(key || "").trim();
-        try {
-          if (key) await claudeHttp(key, "GET", "models/" + model);
-          A.setClaudeKey(key);
-          return { ok: true };
-        } catch (e) { return { ok: false, error: e.message }; }
-      },
-      async claude_ask({ betas, ...request }) {
-        const key = A.claudeKey();
-        if (!key) return { ok: false, error: "Add your Claude API key in Settings first." };
-        try {
-          const r = await claudeHttp(key, "POST", "messages", request, betas);
-          const text = r && r.stop_reason === "end_turn" && r.content.filter((b) => b.type === "text").pop();
-          const data = text && parse(text.text, null);
-          return data ? { ok: true, data } : { ok: false, error: "Claude couldn't answer that one. Try wording it differently." };
-        } catch (e) { return { ok: false, error: e.message }; }
-      },
       open_settings: async (which) => { A.openSettings(which); return true; },
       // PC-only things app.js may ask about
       startup_enabled: async () => false, desktop_icons: async () => true, set_startup: async () => false, set_desktop_icons: async () => true,

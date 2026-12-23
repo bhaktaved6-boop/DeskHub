@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
 OUT = DIST / "DeskHub-Setup"
-APP_FILES = ["deskhub.pyw", "deskhub_cli.py", "phone_sync.py", "claude_ask.py", "icons.py", "README.md"]
+APP_FILES = ["deskhub.pyw", "deskhub_cli.py", "phone_sync.py", "icons.py", "README.md"]
 APP_DIRS = ["ui", "plugins"]
 SKIP = shutil.ignore_patterns("__pycache__", "*.pyc", "games.json")  # games.json is your own Games card data
 

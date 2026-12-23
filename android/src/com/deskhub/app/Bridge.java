@@ -63,16 +63,6 @@ final class Bridge {
         Store.write(ctx, Store.pluginFile(pid), json);
     }
 
-    /** Your Anthropic API key, used by bridge.js to reword what the Tell DeskHub box doesn't understand. */
-    @JavascriptInterface public String claudeKey() {
-        String s = Store.read(ctx, Store.CLAUDE_KEY);
-        return s == null ? "" : s;
-    }
-
-    @JavascriptInterface public void setClaudeKey(String key) {
-        Store.write(ctx, Store.CLAUDE_KEY, key);
-    }
-
     /** Plugins: the PC's latest copy if synced, otherwise the ones bundled in the app. */
     @JavascriptInterface public String pluginsJson() {
         String s = Store.read(ctx, "plugins_cache.json");
