@@ -120,7 +120,19 @@ def teardown():                       # optional, runs before reload
 - **System:** shows CPU, memory, disk and battery use. It warns you about low battery and offers a "Clean temp files" action for automations.
 - **Quick Notes:** a scratchpad that saves on its own.
 
-Your data is stored in `data/state.json`. Errors are logged to `data/deskhub.log`.
+Your data is stored in `data/state.json` and `data/plugin_data.json`. Errors are logged to `data/deskhub.log`.
+
+## Backups
+`drive_sync.py` copies DeskHub to Google Drive (it needs Google Drive for desktop, and a scheduled Windows task to run it). On its first run each day it also saves your tasks, events, automations, notes, plugin data and settings to **My Drive → DeskHub Backups**, and keeps the last 30 days.
+
+- **Never backed up:** the Canvas connection, the phone pairing code, and any saved plugin value with a name like `token` or `password`. If you write a plugin that signs in to something, use a name like that.
+- **Restore:** quit DeskHub (Settings → Quit DeskHub), then run the commands below in the DeskHub folder. The data it replaces is kept in `data\before-restore-…`, and this PC's Canvas connection and pairing code stay as they are.
+- **Your phone:** after a restore, the next phone sync applies the same change there, so items newer than the backup are removed from the phone too.
+
+```powershell
+python drive_sync.py backups
+python drive_sync.py restore 2027-01-22
+```
 
 ## DeskHub for Android
 
