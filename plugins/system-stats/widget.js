@@ -15,6 +15,7 @@ DeskHub.widget({
           bar("RAM", s.mem, `${s.memUsedGb}/${s.memTotalGb} GB`) +
           bar("Disk", s.disk, `${s.diskFreeGb} GB free`) +
           (s.battery != null ? bar(s.charging ? "⚡Batt" : "Batt", s.battery, `${s.battery}%`) : "") +
+          (s.chargeWatts ? `<div class="ss-row"><span class="ss-l">Power</span><span class="ss-w">⚡ ${s.chargeWatts} W into battery</span></div>` : "") +
           `<div class="ss-up">Up ${s.uptimeHours} h</div>`;
       } catch (e) { box.textContent = String(e); }
     };
