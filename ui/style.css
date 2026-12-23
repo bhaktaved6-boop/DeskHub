@@ -299,8 +299,14 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .tell-preview.show { display: flex; }
 .tell-preview.hints { flex-wrap: wrap; gap: 6px; }
 .tell-preview .chip { text-align: left; }
+.tell-preview.wide { flex-wrap: wrap; row-gap: 6px; }
+.tell-preview.wide .tell-text { flex: 1; }
+.tell-preview.wide .qa-when { flex: 1 0 100%; margin-left: 0; }
 .tell-text { min-width: 0; overflow-wrap: anywhere; }
 .tell-err { color: var(--danger); }
+.tell-preview.wrap { flex-wrap: wrap; }
+.tell-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; width: 100%; }
+.tell-note { color: var(--muted); font-size: 12.5px; }
 
 /* ---------- Color wheel ---------- */
 .cw { display: flex; flex-direction: column; align-items: center; gap: 16px; }
