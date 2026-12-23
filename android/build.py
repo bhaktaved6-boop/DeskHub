@@ -21,7 +21,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 OUT = HERE / "build"
-SKIP_PLUGINS = {"canvas", "clipboard"}  # Canvas token and clipboard stay on the PC
+SKIP_PLUGINS = {"canvas", "clipboard", "google-calendar"}  # Canvas token, clipboard and Google link stay on the PC
 
 HOME = Path.home() / "Android"
 SDK = Path(os.environ.get("ANDROID_HOME") or HOME / "sdk")
