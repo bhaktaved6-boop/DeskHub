@@ -22,6 +22,15 @@ class SYSTEM_POWER_STATUS(ctypes.Structure):
                 ("BatteryLifeTime", wt.DWORD), ("BatteryFullLifeTime", wt.DWORD)]
 
 
+class SYSTEM_BATTERY_STATE(ctypes.Structure):
+    _fields_ = [("AcOnLine", ctypes.c_ubyte), ("BatteryPresent", ctypes.c_ubyte),
+                ("Charging", ctypes.c_ubyte), ("Discharging", ctypes.c_ubyte),
+                ("Spare1", ctypes.c_ubyte * 3), ("Tag", ctypes.c_ubyte),
+                ("MaxCapacity", wt.DWORD), ("RemainingCapacity", wt.DWORD),
+                ("Rate", ctypes.c_int32), ("EstimatedTime", wt.DWORD),
+                ("DefaultAlert1", wt.DWORD), ("DefaultAlert2", wt.DWORD)]
+
+
 _last_cpu = None
 
 
@@ -38,6 +47,23 @@ def _cpu_percent():
         pct = round(100 * (total - di) / total) if total else 0
     _last_cpu = now
     return pct
+
+
+def _charge_watts():
+    """Watts flowing into the battery, or None when it isn't charging or doesn't say.
+
+    This is not the charger's rating: Windows has no general way to read that,
+    and power the PC itself is using isn't counted.
+    """
+    state = SYSTEM_BATTERY_STATE()
+    # 5 = SystemBatteryState; returns 0 on success
+    if ctypes.windll.powrprof.CallNtPowerInformation(
+            5, None, 0, ctypes.byref(state), ctypes.sizeof(state)):
+        return None
+    # Rate is in mW. An unknown rate comes back as 0 or a large negative number.
+    if not state.Charging or state.Rate <= 0:
+        return None
+    return round(state.Rate / 1000, 1)
 
 
 def stats(_args):
@@ -57,6 +83,7 @@ def stats(_args):
         "diskFreeGb": round(disk.free / 2**30),
         "battery": None if battery == 255 else battery,
         "charging": power.ACLineStatus == 1,
+        "chargeWatts": _charge_watts(),
         "uptimeHours": round(k32.GetTickCount64() / 3_600_000, 1),
     }
 
