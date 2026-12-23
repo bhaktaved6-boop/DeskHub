@@ -23,6 +23,8 @@ from pathlib import Path
 
 import webview
 
+from claude_ask import Claude
+
 ROOT = Path(__file__).resolve().parent
 UI_DIR = ROOT / "ui"
 PLUGIN_DIR = ROOT / "plugins"
@@ -340,6 +342,7 @@ class App:
         self.hotkey = None
         self.quick_hotkey = None
         self.raised = False  # temporarily in front (hotkey drawer)
+        self.claude = Claude(DATA_DIR / "claude.json", log)
 
     def setting(self, key, default=None):
         return self.state.get("settings", {}).get(key, default)
@@ -749,6 +752,16 @@ class Api:
     def sync_info(self):
         s = getattr(self._app, "sync", None)
         return s.info() if s else None
+
+    # Claude rewords what the Tell DeskHub box doesn't understand (see claude_ask.py)
+    def claude_status(self):
+        return self._app.claude.status()
+
+    def claude_set_key(self, key, model):
+        return self._app.claude.set_key(key, model)
+
+    def claude_ask(self, request):
+        return self._app.claude.ask(request)
 
     def wallpaper_color(self):
         try:

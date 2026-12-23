@@ -399,14 +399,124 @@
     // "add x to games": a plugin by name that has nothing to add to, or is switched off
     const named = plugins.find((p) => new RegExp(`\\s(?:to|in|into|on)\\s+(?:my\\s+|the\\s+)?${p.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s+(?:card|plug-?in))?$`, "i").test(s));
     if (named) return { error: !pluginEnabled(named.id) ? `${named.name} is turned off. Turn it on in Plugins first.` : commands[named.id] ? `I didn't get that. Try “${commands[named.id][0].examples[0]}”.` : `${named.name} fills itself in, so nothing can be added to it here.` };
-    return interpretCore(s);
+    return rateGuess(s, interpretCore(s));
   }
+
+  // ---- looser wording: Claude rewords what the box misses into phrases it knows
+  // Off until you add your own API key in Settings. The rewording goes back through interpret(),
+  // so Claude can only do what the box can do, and you see the result before anything changes.
+  const CLAUDE_MODEL = "claude-opus-5-6";
+  let claude = null; // { on, tail }, or null where it isn't available
+  let asking = null; // the text Claude is working on
+  let asked = null; // its answer: { text, commands, error }
+  const loadClaude = async () => { try { claude = await api.claude_status(); } catch { claude = null; } };
+
+  // Anything the core parser doesn't recognize becomes a task or event, word for word. Mark those
+  // guesses: "plain" ("buy milk") is probably right, "unsure" probably isn't what was meant.
+  function rateGuess(s, r) {
+    if (!r || r.error) return r;
+    const leftover = /\b(?:mornings?|afternoons?|evenings?|midnight|o['’]?clock|half past|quarter (?:to|past)|weekends?|next (?:month|year)|(?:day|week) (?:after|before)|every|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|in (?:an?|a couple|a few|\d+) (?:hours?|days?|weeks?|months?))\b/i;
+    const chatty = /^(?:i|i['’]?(?:m|ve|ll|d)|we|we['’]?(?:re|ve|ll)|there['’]?s|it|it['’]?s|he|she|they|don['’]?t|let['’]?s|what|when|how|is|are|do|did|will|would|should|need|gotta|got|have|want|so|oh|also|actually)\s/i;
+    const changed = /\b(?:went (?:up|down)|goes (?:up|down)|moved|is now|instead|costs?)\b/i;
+    const direct = /^(?:add|put|create|make|new|schedule|book|remind\s+me)\b|\b(?:to|on|onto|in|into)\s+(?:my|the)\s+(?:calendar|schedule|to-?\s?do|tasks?)\b/i;
+    if (leftover.test(r.text)) return { ...r, guess: "unsure" };
+    if (direct.test(s)) return r;
+    return { ...r, guess: chatty.test(s) || changed.test(s) || s.split(/\s+/).length > 9 ? "unsure" : "plain" };
+  }
+  // Would Enter ask Claude about this? Not for something barely started.
+  const missed = (v, r) => !!r && (r.error || r.guess === "unsure") && v.trim().split(/\s+/).length > 2;
+
+  async function askClaude(text) {
+    if (asking) return;
+    asking = text; asked = null; previewTell();
+    const phrases = [...CORE_EXAMPLES, "add study group to my calendar Jan 5 6pm to 8pm", "add book club to my calendar every month on the 5th at 6pm", ...plugins.flatMap((p) => (commands[p.id] || []).flatMap((c) => c.examples || []))];
+    const now = new Date();
+    let r;
+    try {
+      r = await api.claude_ask({
+        model: CLAUDE_MODEL, max_tokens: 4000,
+        betas: ["server-side-fallback-2026-07-01"], fallbacks: "default", // another Claude model answers if a safety check misfires
+        system: `You reword what someone typed into DeskHub, a personal planner, as commands its simple parser understands. The parser only knows phrasings like these:
+${phrases.map((x) => `- ${x}`).join("\n")}
+
+Copy the shape of the closest example and change only the details. Return one command per thing they asked for, usually just one.
+- Something that happens at a time or place (an appointment, class, meeting, party) goes to "my calendar". Something they have to do goes to "my tasks", with its due date if they gave one.
+- Work out relative dates yourself from the current date, and write them like "Jan 5", or "1/5/2028" if more than 11 months away. Write times like "3pm" or "3:30pm". If they gave an hour without am or pm, choose the likelier one. For a vague time such as "in the afternoon", leave the time out and keep the words in the name.
+- Keep names short and in their words, without dates in them. Never add details they didn't give.
+- If no phrasing above can do what they want, or something essential is missing, leave it out of commands and say what is wrong in problem, in one short plain sentence addressed to them. Otherwise problem is "".`,
+        messages: [{ role: "user", content: `It is ${now.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" })}, ${now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}.\n\nThey typed: ${text}` }],
+        output_config: { effort: "low", format: { type: "json_schema", schema: {
+          type: "object", additionalProperties: false, required: ["commands", "problem"],
+          properties: { commands: { type: "array", items: { type: "string" } }, problem: { type: "string" } },
+        } } },
+      });
+    } catch (e) { r = { ok: false, error: `Couldn't ask Claude: ${e.message || e}` }; }
+    asking = null;
+    if (!r || !r.ok) asked = { text, commands: [], error: (r && r.error) || "Couldn't ask Claude." };
+    else {
+      const all = r.data.commands || [], ok = all.filter((c) => { const x = interpret(c); return x && x.run; });
+      asked = { text, commands: ok, error: r.data.problem || (ok.length < all.length || !ok.length ? `DeskHub can't do ${ok.length ? "all of that" : "that"} yet.` : "") };
+    }
+    previewTell();
+  }
+
+  const tellRow = (r) => `<span class="qa-kind">${esc(r.kind)}</span><span class="tell-text">${esc(r.text)}</span>${r.when ? `<span class="qa-when">${esc(r.when)}</span>` : ""}`;
+  // The preview when Claude is involved, or null to show the usual one.
+  function claudePreview(v, r) {
+    if (!r) return null;
+    const asIs = r.error ? "" : `<button type="button" class="chip" data-asis>Add it as typed</button>`;
+    if (asking === v) return `<span class="tell-note">Asking Claude…</span>`;
+    if (asked && asked.text === v) {
+      const rows = asked.commands.map((c) => interpret(c)).filter((x) => x && x.run);
+      return rows.map((x) => `<div class="tell-item">${tellRow(x)}</div>`).join("") + (asked.error ? `<span class="tell-err">${esc(asked.error)}</span>` : "")
+        + (rows.length ? `<span class="tell-note">Claude's reading. Press Enter to go ahead.</span>` : "") + asIs;
+    }
+    if (!claude) return null;
+    if (missed(v, r)) {
+      if (claude.on) return `${r.error ? `<span class="tell-err">${esc(r.error)}</span>` : ""}<span class="tell-note">Press Enter to ask Claude what this means.</span>${asIs}`;
+      if (r.error) return `<span class="tell-err">${esc(r.error)}</span><button type="button" class="chip" data-claude-setup>Let Claude help with wording</button>`;
+    }
+    if (claude.on && r.guess) return `${tellRow(r)}<button type="button" class="chip" data-ask>Ask Claude</button>`;
+    return null;
+  }
+
+  function claudeSetup() {
+    openModal(`
+      <h3>Looser wording with Claude</h3>
+      <p class="hint">When the Tell DeskHub box doesn't understand you, Claude can work out what you meant. It needs your own Anthropic API key, from platform.claude.com, and each question costs a little on that account.</p>
+      <p class="hint">Only the sentence you typed, the date and time, and the list of phrases DeskHub knows are sent to Anthropic. Your calendar, tasks and notes are not. The key stays on this ${PHONE ? "phone" : "PC"}.</p>
+      <div class="field"><label>API key</label><input id="cl-key" type="password" autocomplete="off" spellcheck="false" placeholder="${claude && claude.on ? `Saved key ends in ${esc(claude.tail)}` : "sk-ant-…"}"></div>
+      <p class="hint" id="cl-msg"></p>
+      <div class="modal-foot">
+        <div>${claude && claude.on ? '<button class="text-btn danger" id="cl-off">Remove key</button>' : '<button class="text-btn" id="cl-get">Get a key</button>'}</div>
+        <div><button class="btn" id="cl-cancel">Close</button> <button class="btn primary" id="cl-save">Save</button></div>
+      </div>`, (el) => {
+      const done = async (msg) => { await loadClaude(); closeModal(); toast(msg); previewTell(); if ($("#settingsSheet").classList.contains("open")) renderSettings(); };
+      const off = $("#cl-off", el), get = $("#cl-get", el), btn = $("#cl-save", el);
+      if (off) off.onclick = async () => { await api.claude_set_key("", CLAUDE_MODEL); asked = null; done("Claude key removed"); };
+      if (get) get.onclick = () => api.open("https://platform.claude.com/keys/api-keys");
+      $("#cl-cancel", el).onclick = closeModal;
+      btn.onclick = async () => {
+        const key = $("#cl-key", el).value.trim(), msg = $("#cl-msg", el);
+        if (!key) { msg.textContent = "Paste your key first."; return; }
+        btn.disabled = true; msg.textContent = "Checking the key…";
+        let r;
+        try { r = await api.claude_set_key(key, CLAUDE_MODEL); } catch (e) { r = { error: String(e.message || e) }; }
+        btn.disabled = false;
+        if (r && r.ok) return done("Claude is ready. Type it however you like.");
+        msg.textContent = `⚠ ${(r && r.error) || "Couldn't save the key"}`;
+      };
+    });
+  }
+
   function previewTell() {
     const box = $("#tellPreview"), v = $("#tellInput").value;
-    const r = interpret(v);
-    if (r) {
+    const r = interpret(v), viaClaude = claudePreview(v, r);
+    box.classList.toggle("wrap", !!viaClaude);
+    if (viaClaude) box.innerHTML = viaClaude;
+    else if (r) {
       box.innerHTML = r.error ? `<span class="tell-err">${esc(r.error)}</span>`
-        : `<span class="qa-kind">${esc(r.kind)}</span><span class="tell-text">${esc(r.text)}</span>${r.when ? `<span class="qa-when">${esc(r.when)}</span>` : ""}`;
+        : tellRow(r);
     } else {
       const ex = [...CORE_EXAMPLES, ...plugins.flatMap((p) => (commands[p.id] || []).flatMap((c) => (c.examples || []).slice(0, 1)))];
       box.innerHTML = ex.map((x) => `<button type="button" class="chip" data-ex="${esc(x)}">${esc(x)}</button>`).join("");
@@ -415,15 +525,23 @@
     box.classList.toggle("show", !!r || document.activeElement === $("#tellInput"));
   }
   let telling = false;
-  async function submitTell() {
-    if (telling) return;
+  async function submitTell(asIs) {
+    if (telling || asking) return;
     const inp = $("#tellInput"), sent = inp.value, r = interpret(sent);
     if (!r) return inp.focus();
-    if (r.error) return previewTell();
+    const answer = !asIs && asked && asked.text === sent && asked.commands.length ? asked : null;
+    if (!answer && !asIs && claude && claude.on && missed(sent, r)) return askClaude(sent);
+    if (!answer && r.error) return previewTell();
+    const said = (x, msg) => { if (msg !== false) toast(msg || `${x.kind}: ${x.text}`); };
     telling = true;
     try {
-      const msg = await r.run();
-      toast(msg || `${r.kind}: ${r.text}`);
+      if (answer) while (answer.commands.length) { // one at a time, so a retry after a failure repeats nothing
+        const x = interpret(answer.commands[0]);
+        if (!x || !x.run) throw new Error((x && x.error) || "it no longer makes sense");
+        said(x, await x.run());
+        answer.commands.shift();
+      } else said(r, await r.run());
+      asked = null;
       if (inp.value === sent) inp.value = ""; // keep anything typed while it ran
     } catch (e) { toast(`Couldn't do that: ${e.message || e}`, true); }
     telling = false;
@@ -1254,6 +1372,7 @@
       <div class="row"><div class="main"><div class="title">${title}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div>
       <span class="switch ${s[key] ? "on" : ""}" data-key="${key}"></span></div>`;
     const act = (key, title, sub, color) => `<div class="row clickable" data-do="${key}"><div class="main"><div class="title"${color ? ` style="color:${color}"` : ""}>${title}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div></div>`;
+    const claudeRow = claude ? act("claude", "Looser wording with Claude", claude.on ? `On · key ends in ${esc(claude.tail)}` : "Off. Add your Anthropic API key to turn it on") : "";
     const custom = !s.accentAuto && !ACCENTS.includes(s.accent);
     const accentRows = `
       <div class="row accent-row"><div class="main"><div class="title">Accent color</div><div class="sub">${s.accentAuto ? (wallpaperMiss ? "Couldn't read your wallpaper's color" : "Matching your wallpaper") : custom ? "Your own color" : "Tap the wheel for any color"}</div></div>
@@ -1268,6 +1387,7 @@
       $("#settingsList").innerHTML = `${accentRows}
         ${act("iconPack", "Icon pack", ipName ? `${esc(ipName)}${ip.mapped ? ` · ${ip.mapped} icons` : ""}` : ip.packs.length ? "App icons · tap to pick a pack" : "No icon packs installed")}
         ${act("phoneSync", "Sync with your PC", sy.address ? (sy.error ? `⚠ ${esc(sy.error)}` : when ? `Last synced ${when}` : "Not synced yet") : "Not set up. Tap to connect to DeskHub on your PC")}
+        ${claudeRow}
         ${act("home", "Make DeskHub your home screen", "Choose DeskHub as the default Home app")}
         ${act("notifAccess", "Show what's playing", sy.mediaAccess ? "✓ Allowed" : "Allow notification access so DeskHub can show and control music")}
         ${act("alarms", "Exact reminders", sy.exactAlarms ? "✓ Allowed" : "Let automations and the focus timer fire on the minute")}
@@ -1281,7 +1401,7 @@
     }
     const ps = await api.sync_info().catch(() => null);
     const phoneRow = ps ? act("phoneSync", "Phone sync", ps.error ? `⚠ ${esc(ps.error)}` : `${esc((ps.addresses || [])[0] || "this PC")} · code ${esc(ps.code)}${ps.lastSync ? " · last synced " + new Date(ps.lastSync * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : ""}`) : "";
-    $("#settingsList").innerHTML = `${phoneRow}${accentRows}
+    $("#settingsList").innerHTML = `${phoneRow}${accentRows}${claudeRow}
       ${sw("startup", "Start with Windows")}
       ${sw("collectDesktop", "Collect desktop shortcuts", "New shortcuts on the desktop move into the drawer")}
       ${sw("hideIcons", "Hide desktop icons", "Same as desktop right-click › View › Show desktop icons")}
@@ -1358,7 +1478,7 @@
     $("#tellInput").onfocus = previewTell;
     $("#tellInput").onblur = previewTell;
     $("#tellPreview").onmousedown = (e) => e.preventDefault(); // keep the keyboard up when an example is tapped
-    $("#tellPreview").onclick = (e) => { const b = e.target.closest("[data-ex]"); if (b) { $("#tellInput").value = b.dataset.ex; previewTell(); $("#tellInput").focus(); } };
+    $("#tellPreview").onclick = (e) => { if (e.target.closest("[data-asis]")) return submitTell(true); if (e.target.closest("[data-ask]")) return askClaude($("#tellInput").value); if (e.target.closest("[data-claude-setup]")) return claudeSetup(); const b = e.target.closest("[data-ex]"); if (b) { $("#tellInput").value = b.dataset.ex; previewTell(); $("#tellInput").focus(); } };
 
     $("#eventList").onclick = onDayClick;
     $("#todoList").onclick = onDayClick;
@@ -1503,6 +1623,7 @@
       const d = e.target.closest("[data-do]");
       if (!d) return;
       if (d.dataset.do === "phoneSync") return PHONE ? phoneSyncSetup() : pcSyncInfo();
+      if (d.dataset.do === "claude") return claudeSetup();
       if (d.dataset.do === "iconPack") return pickIconPack();
       if (["home", "notifAccess", "alarms"].includes(d.dataset.do)) return api.open_settings(d.dataset.do);
       if (d.dataset.do === "data") api.open_folder("data");
@@ -1543,6 +1664,7 @@
     ensureToday();
     applySettings();
     wire();
+    loadClaude();
     tickClock(); setInterval(tickClock, 1000);
     renderAll();
     await loadFolder();

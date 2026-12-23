@@ -24,6 +24,7 @@ To see developer tools while you build plugins, add `--debug`. Only one copy run
   - Calendar and tasks: `add dentist to my calendar Friday 3pm`, `remind me to pay tuition Jan 5`, `add stretch to my tasks every day`.
   - Monthly: `add pay rent to my tasks on the 1st of every month`, `add club meeting to my calendar every month on the 5th at 6pm`. Items are made a year ahead. Deleting one asks whether to remove only that month or all later ones too.
   - Plugins: `add Spotify $11.99 a month to my subscriptions, renews Jan 3`, `note: ask about the lab`, `add MATH 152 to my classes in BLOC 164`, `log 30 minutes of MATH 151`, `start a 45 minute focus session`, `pin FAFSA as my deadline`, `set the weather to Austin`.
+  - Looser wording: add your own Anthropic API key in Settings → *Looser wording with Claude*. When the box doesn't understand a sentence, Enter asks Claude what it means, shows the answer, and a second Enter goes ahead. Each question costs a little on your Anthropic account. Only that sentence, the date and time, and the list of phrases DeskHub knows are sent.
   - "My calendar" is DeskHub's own calendar. Nothing is sent to Google Calendar.
 - **Add box:** type `Buy milk` to add a task. Type `3pm Dentist` or `14:30 Standup` to add an event.
 - **Task tools:** ↻ makes a task repeat every day, and ✕ deletes it. Unfinished tasks move to today. Tasks past their due date are tagged **overdue**.
@@ -129,6 +130,7 @@ Your data is stored in `data/state.json`. Errors are logged to `data/deskhub.log
 - **Build:** `python android\build.py` makes `android\build\DeskHub.apk` (needs the JDK and Android SDK under `%USERPROFILE%\Android`). `--install` also installs it on a phone connected over USB with USB debugging on.
 - **Phone-only code:** `android/src` (Java) and `android/web` (`bridge.js` stands in for the Python side; `phone.css` is the phone layout). Everything else is copied from `ui/` and `plugins/` at build time, so rebuild after changing them. After the first sync the phone also picks up plugin changes from the PC by itself.
 - **Sync:** `phone_sync.py` serves port 8765 on the PC; every request needs the pairing code shown in Settings → Phone sync. Tasks, events, routines and the data of a few plugins (`SYNC_PLUGINS`) sync; settings, automations and pins stay per device. Keys starting with `_` in plugin data never leave the device. The Canvas token never leaves the PC.
+- **Claude key:** each device has its own. The PC encrypts it in `data/claude.json` for your Windows account; the phone keeps it in the app's private storage, outside Android backups. It never syncs.
 - **Not on the phone:** Canvas (its items arrive as synced tasks), clipboard history, and running commands.
 
 ## Installing on another PC
