@@ -299,6 +299,9 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .tell-preview.show { display: flex; }
 .tell-preview.hints { flex-wrap: wrap; gap: 6px; }
 .tell-preview .chip { text-align: left; }
+.tell-preview.wide { flex-wrap: wrap; row-gap: 6px; }
+.tell-preview.wide .tell-text { flex: 1; }
+.tell-preview.wide .qa-when { flex: 1 0 100%; margin-left: 0; }
 .tell-text { min-width: 0; overflow-wrap: anywhere; }
 .tell-err { color: var(--danger); }
 
