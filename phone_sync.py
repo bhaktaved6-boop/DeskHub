@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 8765
 SYNC_PLUGINS = ("subscriptions", "focus-timer", "classes", "quick-notes", "deadline", "weather")
-PHONE_SKIP = {"clipboard", "canvas"}  # PC-only plugins (Android blocks clipboard reading; Canvas syncs as tasks)
+PHONE_SKIP = {"clipboard", "canvas", "google-calendar"}  # PC-only plugins (Android blocks clipboard reading; Canvas syncs as tasks; the PC sends the phone's events to Google)
 
 
 # ---------------------------------------------------------------- flatten / merge
