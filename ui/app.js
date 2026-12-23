@@ -283,8 +283,8 @@
     if (!text) return null;
     text = text[0].toUpperCase() + text.slice(1);
     const key = keyOf(date || base);
-    if (time) return { kind: "event", text, date: key, time };
-    return { kind: "task", text, due: date ? key : null, date: key, hasDue: !!date || due };
+    if (time) return { kind: "event", text, date: key, time, dated: !!date };
+    return { kind: "task", text, due: date ? key : null, date: key, hasDue: !!date || due, dated: !!date };
   }
   function previewQuickAdd() {
     const p = parseQuickAdd($("#qaInput").value), box = $("#qaPreview");
@@ -330,7 +330,8 @@
   // ---------------------------------------------------------------- Tell DeskHub (command box)
   // A sentence goes to the first plugin that understands it (ctx.command), otherwise to the
   // calendar or task list. interpret() only works out what would happen; nothing changes until run().
-  // Returns null (empty), { error }, or { kind, text, when?, run() } where run() may return a message.
+  // Returns null (empty), { error }, { ask, options } when several items fit, or { kind, text, when?, run() }.
+  // run() may return a message, or false to say nothing.
   const commands = {}; // plugin id -> [{ examples, parse }]
   const CORE_EXAMPLES = ["add dentist to my calendar Friday 3pm", "remind me to pay tuition Jan 5", "add stretch to my tasks every day", "add gym to my calendar every Tuesday and Thursday at 5pm", "add pay rent to my tasks on the 1st of every month"];
   const relDay = (k) => k === todayKey() ? "Today" : k === addDays(todayKey(), 1) ? "Tomorrow" : fromKey(k).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
@@ -472,14 +473,209 @@
       return `Added task: ${text}${due ? `, due ${relDay(due)}` : ""}`;
     } };
   }
+  // ---- Changing what's already there: "move dentist to 4pm", "rename gym to yoga", "delete gym on Friday"
+  const EDIT_EXAMPLES = ["move dentist to 4pm", "delete gym on Friday"];
+  let tellPick = null; // id of the item tapped when a sentence fits several
+  const words = (s) => String(s || "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  // Events keep an end time in their name, "Lab (until 5 PM)"; tasks keep a time, "Pay rent (3:00 PM)".
+  function splitName(type, text) {
+    const m = text.match(type === "events" ? /^(.+) \(until ([^)]+)\)$/i : /^(.+) \((\d{1,2}:\d{2}(?: [AP]M)?)\)$/i);
+    return m ? { name: m[1], at: m[2] } : { name: text, at: "" };
+  }
+  const itemWhen = ({ type, date, it }) => type === "events" ? `${relDay(date)}, ${fmtTime(it.time)}` : it.routine ? "Every day" : it.due ? `Due ${relDay(it.due)}` : relDay(date);
+
+  // The day and time in a phrase, plus whatever words are left over.
+  function readWhen(raw) {
+    const s = raw.trim(), t = tidyWhen("x " + (/^\d{1,2}$/.test(s) ? "at " + s : s), true);
+    const p = parseQuickAdd(t.s);
+    return { text: p.text.replace(/^x(?=\s|$)\s*/i, ""), date: p.dated ? p.date : null, time: p.time || null, until: t.until };
+  }
+
+  // Items a phrase like "the 3pm gym on Friday" could mean, best matches only, soonest first.
+  function findItems(raw) {
+    let only = null;
+    const q = raw.replace(/\s+(?:from|on|in|off)\s+(?:my\s+|the\s+)?(calendar|schedule|to-?\s?dos?(?:\s+list)?|tasks?(?:\s+list)?)(?=\s|$)/i, (m, d) => { only = /^[cs]/i.test(d) ? "events" : "todos"; return " "; })
+      .trim().replace(/^(?:the|my|an?)\s+/i, "");
+    const today = todayKey(), pool = [];
+    for (const type of ["events", "todos"]) for (const [date, items] of Object.entries(state[type])) for (const it of items) {
+      if (date >= today || (type === "todos" && !it.done && !it.routine && !it.missed)) pool.push({ type, date, it });
+    }
+    pool.sort((a, b) => a.date.localeCompare(b.date) || (a.it.time || "").localeCompare(b.it.time || ""));
+
+    const search = (text, w = {}) => {
+      const want = words(text);
+      if (!want.length && !w.date && !w.time) return [];
+      const dates = [w.date];
+      if (w.date === addDays(today, 7) && !/\b(next|week)\b|\d+\s*days/i.test(q)) dates.push(today); // on a Friday, "Friday" can be today
+      const vague = !/\d\s*[ap]m?\b|:\d{2}|\bnoon\b/i.test(q); // "at 6" fits 6 AM and 6 PM
+      const score = ({ type, date, it }) => {
+        if (only && type !== only) return 0;
+        if (w.date && !dates.includes(date)) return 0;
+        const { name, at } = splitName(type, it.text);
+        if (w.time) {
+          if (type === "todos" ? at !== fmtTime(w.time) : !it.time || (vague ? Number(it.time.slice(0, 2)) % 12 !== Number(w.time.slice(0, 2)) % 12 || it.time.slice(3) !== w.time.slice(3) : it.time !== w.time)) return 0;
+        }
+        const has = words(name);
+        if (has.join(" ") === want.join(" ")) return 3;
+        if (want.every((x) => has.includes(x))) return 2;
+        return want.every((x) => has.some((y) => y === x || (x.length > 2 && y.startsWith(x)))) ? 1 : 0;
+      };
+      const scored = pool.map((c) => ({ c, n: score(c) })).filter((x) => x.n);
+      const open = scored.filter((x) => !x.c.it.done), from = open.length ? open : scored;
+      const top = Math.max(...from.map((x) => x.n)), seen = new Set();
+      return from.filter((x) => x.n === top).map((x) => x.c).filter(({ it }) => { // a repeating item counts once: its next date
+        if (!it.repeat) return true;
+        if (seen.has(it.repeat.series)) return false;
+        return !!seen.add(it.repeat.series);
+      });
+    };
+    const dated = (text) => { const w = readWhen(text.replace(/\bfrom\b/gi, "on")); return w.date || w.time ? search(w.text, w) : []; };
+    let hits = search(q); // names first, so "SAT prep" isn't read as Saturday
+    if (!hits.length) hits = dated(q);
+    if (!hits.length) { // "the gym event"
+      const bare = q.replace(/\b(event|task|to-?do|reminder)\b/i, (m) => { only = only || (/event/i.test(m) ? "events" : "todos"); return " "; }).trim();
+      if (bare && bare !== q) { hits = search(bare); if (!hits.length) hits = dated(bare); }
+    }
+    const picked = hits.find((h) => h.it.id === tellPick);
+    return picked ? [picked] : hits;
+  }
+  const whichOne = (kind, hits) => ({ kind, ask: `Which one? ${hits.length > 6 ? `${hits.length} match, so add the day or more of the name.` : "Pick it, then press Enter."}`,
+    options: hits.slice(0, 6).map((h) => ({ id: h.it.id, label: `${h.it.text} · ${itemWhen(h)}` })) });
+  const noMatch = (q) => ({ error: `Nothing on your calendar or tasks matches “${q}”. To add it instead, start with “add”.` });
+  // Synced items are rewritten by whoever sent them.
+  const syncNote = (it) => (it.extId ? ` It came from ${it.source === "claude" ? "Claude" : it.source || "a sync"}, so the next sync may put it back.` : "");
+
+  function dropItem(type, id) {
+    for (const [k, items] of Object.entries(state[type])) {
+      const i = items.findIndex((x) => x.id === id);
+      if (i < 0) continue;
+      const [it] = items.splice(i, 1);
+      if (!items.length) delete state[type][k];
+      return it;
+    }
+    return null;
+  }
+
+  function interpretDelete(s) {
+    const m = s.match(/^(delete|remove|erase|cancel|get rid of)\s+(.+)$/i);
+    if (!m) return null;
+    const hits = findItems(m[2]);
+    if (!hits.length) {
+      if (/^(cancel|get)/i.test(m[1])) return null; // "cancel gym membership Friday" is a task to add
+      return /^(all|every|everything)\b/i.test(m[2]) ? { error: "I can only delete one thing at a time." } : noMatch(m[2]);
+    }
+    if (hits.length > 1) return whichOne("Delete", hits);
+    const { type, date, it } = hits[0];
+    return { kind: "Delete", text: it.text, when: it.routine ? "Stops repeating every day" : itemWhen(hits[0]) + (it.repeat ? " · repeats" : ""), run: () => {
+      if (it.repeat) { deleteMonthly(state[type], date, it); return false; } // it asks, then says what it did
+      if (it.routine) state.routines = state.routines.filter((r) => r.id !== it.routine);
+      dropItem(type, it.id); save(); renderAll();
+      return `Deleted ${it.text}${it.routine ? ". It won't repeat any more." : `, ${itemWhen(hits[0])}.`}${syncNote(it)}`;
+    } };
+  }
+
+  // What an item becomes. ch: { text?, date?, time?, until? }; anything left out stays as it is.
+  function changed({ type, date, it }, ch) {
+    const next = { ...it }, { name, at } = splitName(type, it.text);
+    let end = at;
+    if (type === "events") {
+      if (ch.time) {
+        next.time = ch.time;
+        const e = at.match(/^(\d{1,2})(?::(\d{2}))? ([AP])M$/i);
+        if (ch.until) end = ch.until;
+        else if (e && it.time) { // the end moves along with the start
+          const mins = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+          const n = ((Number(e[1]) % 12 + (/p/i.test(e[3]) ? 12 : 0)) * 60 + Number(e[2] || 0) + mins(ch.time) - mins(it.time) + 1440) % 1440;
+          end = `${Math.floor(n / 60) % 12 || 12}${n % 60 ? ":" + pad(n % 60) : ""} ${n >= 720 ? "PM" : "AM"}`;
+        }
+      }
+      next.text = (ch.text || name) + (end ? ` (until ${end})` : "");
+    } else {
+      if (ch.time) end = fmtTime(ch.time);
+      next.text = (ch.text || name) + (end ? ` (${end})` : "");
+      if (ch.date) { next.due = ch.date; delete next.carried; delete next.from; }
+    }
+    // Moved to another month, or off its weekday: it's on its own from now on.
+    if (it.repeat && ch.date && ch.date !== date && (it.repeat.every !== "month" || ch.date.slice(0, 7) !== date.slice(0, 7))) { delete next.repeat; next.id = uid(); }
+    return { type, date: ch.date || date, it: next };
+  }
+  function applyChange(target, ch) {
+    const next = changed(target, ch), items = state[target.type][target.date] || [], i = items.findIndex((x) => x.id === target.it.id);
+    if (i < 0) return;
+    if (next.date === target.date) { items[i] = next.it; return; }
+    dropItem(target.type, target.it.id);
+    (state[target.type][next.date] = state[target.type][next.date] || []).push(next.it);
+  }
+  function changeRepeating(target, ch) {
+    const { type, date, it } = target, monthly = it.repeat.every === "month", one = monthly ? "month" : "one";
+    openModal(`
+      <h3>${esc(it.text)}</h3>
+      <p class="hint">This repeats every ${monthly ? "month" : "week"}. What should change?</p>
+      <div class="modal-foot"><button class="btn" id="ch-cancel">Cancel</button>
+        <div><button class="btn" id="ch-one">Only this ${one}</button> <button class="btn primary" id="ch-all">This and all later</button></div></div>`, (el) => {
+      const done = (msg) => { save(); renderAll(); closeModal(); toast(msg); };
+      $("#ch-cancel", el).onclick = closeModal;
+      $("#ch-one", el).onclick = () => { applyChange(target, ch); done(`Changed only this ${one}`); };
+      $("#ch-all", el).onclick = () => {
+        const day = monthly && ch.date ? fromKey(ch.date).getDate() : null, all = [];
+        for (const [k, items] of Object.entries(state[type])) for (const x of items) if (k >= date && x.repeat && x.repeat.series === it.repeat.series) all.push({ type, date: k, it: x });
+        for (const t of all) {
+          const d = fromKey(t.date);
+          if (day) t.it.repeat = { ...t.it.repeat, day };
+          applyChange(t, day ? { ...ch, date: monthlyDate(d.getFullYear(), d.getMonth(), day) } : ch);
+        }
+        done(`Changed this one and all later ${monthly ? "months" : "ones"}`);
+      };
+    });
+  }
+
+  function interpretEdit(s) {
+    const m = s.match(/^(move|reschedule|postpone|push|shift|change|update|rename)\s+(.+)$/i);
+    if (!m) return null;
+    const verb = m[1].toLowerCase(), rest = m[2];
+    // Names can hold a "to" as well ("move talk to mom to Friday"), so try each one, last first.
+    const cuts = [...rest.matchAll(verb === "rename" || verb === "change" || verb === "update" ? /\s+to\s+/gi : /\s+(?:to|for|until|till)\s+/gi)].reverse();
+    let missed = null;
+    for (const c of cuts) {
+      const what = rest.slice(0, c.index), to = rest.slice(c.index + c[0].length).trim();
+      const w = verb === "rename" ? { text: to } : readWhen(to);
+      if (w.text && verb !== "rename" && verb !== "change") continue; // "move couch to garage" is a task to add
+      const hits = findItems(what);
+      if (!hits.length) { if (!w.text || verb === "rename") missed = missed || what; continue; }
+      if (hits.length > 1) return whichOne(w.text ? "Rename" : "Move", hits);
+      const target = hits[0], { type, it } = target;
+      const ch = { date: w.date, time: w.time, until: w.until, text: w.text ? w.text[0].toUpperCase() + w.text.slice(1) : null };
+      if (it.routine && (ch.date || ch.time)) return { error: `“${it.text}” repeats every day, so it can't move. You can rename or delete it.` };
+      const next = changed(target, ch), moved = ch.date || ch.time;
+      const was = itemWhen(target), will = itemWhen(next);
+      const when = (was === will ? was : `${was} → ${will}`) + (it.repeat && !next.it.repeat ? " · this one only" : "");
+      return { kind: ch.text ? (moved ? "Change" : "Rename") : "Move", text: next.it.text === it.text ? it.text : `${it.text} → ${next.it.text}`, when, run: () => {
+        if (next.it.repeat) { changeRepeating(target, ch); return false; }
+        applyChange(target, ch);
+        if (it.routine) for (const r of state.routines) if (r.id === it.routine) r.text = next.it.text;
+        save(); renderAll();
+        return (moved ? `Moved ${next.it.text} to ${itemWhen(next).replace(/^Due /, "")}.` : `Renamed to ${next.it.text}.`) + syncNote(it);
+      } };
+    }
+    if (missed) return noMatch(missed);
+    if (/^(reschedule|postpone)$/.test(verb) && !cuts.length && findItems(rest).length) return { error: "Move it to when? Try “to Friday” or “to 4pm”." };
+    return null;
+  }
+
   function interpret(raw) {
     const s = String(raw || "").trim().replace(/^(?:hey\s+|ok\s+)?deskhub[,:]?\s+/i, "").replace(/^(?:please|can you|could you)\s+/i, "").replace(/[.!?]+$/, "").replace(/\s+please$/i, "").trim();
     if (!s) return null;
     if (/^(add|put|create|make|new|schedule|book|remind me)(\s+to)?$/i.test(s)) return { error: "What should I add?" };
-    if (/^(delete|remove|clear)\b.*\b(calendar|schedule|tasks?|to-?dos?|notes?|subscriptions?|classes)$/i.test(s)) return { error: "I can only add things here. Use the ✕ on the item to delete it." };
+    if (/^(delete|remove|erase|cancel|move|reschedule|postpone|rename)$/i.test(s)) return { error: `${s[0].toUpperCase()}${s.slice(1).toLowerCase()} what?` };
+    if (/^(delete|remove|clear)\b.*\b(notes?|subscriptions?|classes)$/i.test(s) && !findItems(s.replace(/^\S+\s*/, "")).length) return { error: "I can only delete events and tasks here. Delete that from its own card." };
+    if (/^clear\b.*\b(calendar|schedule|tasks?|to-?dos?)$/i.test(s)) return { error: "I can only delete one thing at a time." };
+    const gone = interpretDelete(s); // before the plugins, so "delete ..." can never add anything
+    if (gone) return gone;
     for (const p of plugins) for (const c of commands[p.id] || []) {
       try { const r = c.parse(s, { splitDate }); if (r) return { kind: p.name, ...r }; } catch (e) { console.error(p.id, e); }
     }
+    const edit = interpretEdit(s);
+    if (edit) return edit;
     // "add x to games": a plugin by name that has nothing to add to, or is switched off
     const named = plugins.find((p) => new RegExp(`\\s(?:to|in|into|on)\\s+(?:my\\s+|the\\s+)?${p.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s+(?:card|plug-?in))?$`, "i").test(s));
     if (named) return { error: !pluginEnabled(named.id) ? `${named.name} is turned off. Turn it on in Plugins first.` : commands[named.id] ? `I didn't get that. Try “${commands[named.id][0].examples[0]}”.` : `${named.name} fills itself in, so nothing can be added to it here.` };
@@ -490,12 +686,14 @@
     const r = interpret(v);
     if (r) {
       box.innerHTML = r.error ? `<span class="tell-err">${esc(r.error)}</span>`
+        : r.ask ? `<span class="qa-kind">${esc(r.kind)}</span><span class="tell-text">${esc(r.ask)}</span>${r.options.map((o) => `<button type="button" class="chip" data-pick="${esc(o.id)}">${esc(o.label)}</button>`).join("")}`
         : `<span class="qa-kind">${esc(r.kind)}</span><span class="tell-text">${esc(r.text)}</span>${r.when ? `<span class="qa-when">${esc(r.when)}</span>` : ""}`;
     } else {
-      const ex = [...CORE_EXAMPLES, ...plugins.flatMap((p) => (commands[p.id] || []).flatMap((c) => (c.examples || []).slice(0, 1)))];
+      const ex = [...CORE_EXAMPLES, ...EDIT_EXAMPLES, ...plugins.flatMap((p) => (commands[p.id] || []).flatMap((c) => (c.examples || []).slice(0, 1)))];
       box.innerHTML = ex.map((x) => `<button type="button" class="chip" data-ex="${esc(x)}">${esc(x)}</button>`).join("");
     }
-    box.classList.toggle("hints", !r);
+    box.classList.toggle("hints", !r || !!r.ask);
+    box.classList.toggle("wide", !!r && / → /.test(r.when || ""));
     box.classList.toggle("show", !!r || document.activeElement === $("#tellInput"));
   }
   let telling = false;
@@ -503,11 +701,12 @@
     if (telling) return;
     const inp = $("#tellInput"), sent = inp.value, r = interpret(sent);
     if (!r) return inp.focus();
-    if (r.error) return previewTell();
+    if (r.error || r.ask) return previewTell();
     telling = true;
     try {
       const msg = await r.run();
-      toast(msg || `${r.kind}: ${r.text}`);
+      if (msg !== false) toast(msg || `${r.kind}: ${r.text}`);
+      tellPick = null;
       if (inp.value === sent) inp.value = ""; // keep anything typed while it ran
     } catch (e) { toast(`Couldn't do that: ${e.message || e}`, true); }
     telling = false;
@@ -1468,13 +1667,18 @@
       $("#addInput").value = "";
     };
     // command box
-    if (PHONE) $("#tellInput").placeholder = "Tell DeskHub what to add…";
+    if (PHONE) $("#tellInput").placeholder = "Tell DeskHub what to add or change…";
     $("#tellForm").onsubmit = (e) => { e.preventDefault(); submitTell(); };
-    $("#tellInput").oninput = previewTell;
+    $("#tellInput").oninput = () => { tellPick = null; previewTell(); };
     $("#tellInput").onfocus = previewTell;
     $("#tellInput").onblur = previewTell;
     $("#tellPreview").onmousedown = (e) => e.preventDefault(); // keep the keyboard up when an example is tapped
-    $("#tellPreview").onclick = (e) => { const b = e.target.closest("[data-ex]"); if (b) { $("#tellInput").value = b.dataset.ex; previewTell(); $("#tellInput").focus(); } };
+    $("#tellPreview").onclick = (e) => {
+      const b = e.target.closest("[data-ex], [data-pick]");
+      if (!b) return;
+      if (b.dataset.pick) tellPick = b.dataset.pick; else { tellPick = null; $("#tellInput").value = b.dataset.ex; }
+      previewTell(); $("#tellInput").focus();
+    };
 
     $("#eventList").onclick = onDayClick;
     $("#todoList").onclick = onDayClick;
