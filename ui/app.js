@@ -111,11 +111,17 @@
     const t = todayKey();
     const list = (state.todos[t] = state.todos[t] || []);
     if (state.settings.carryOver) {
+      // A missed weekly task moves along only until its next one arrives, so they never pile up.
+      const newest = {};
+      for (const [k, items] of Object.entries(state.todos)) for (const it of items) {
+        if (k <= t && isWeekly(it) && (it.from || k) > (newest[it.repeat.series] || "")) newest[it.repeat.series] = it.from || k;
+      }
       for (const [k, items] of Object.entries(state.todos)) {
         if (k >= t) continue;
         const keep = [];
         for (const it of items) {
-          if (!it.done && !it.routine) list.push({ ...it, carried: true, from: it.from || k });
+          if (!it.done && isWeekly(it) && (it.from || k) < newest[it.repeat.series]) it.missed = true;
+          if (!it.done && !it.routine && !it.missed) list.push({ ...it, carried: true, from: it.from || k });
           else keep.push(it);
         }
         if (keep.length) state.todos[k] = keep; else delete state.todos[k];
@@ -125,6 +131,7 @@
       if (!list.some((it) => it.routine === r.id)) list.push({ id: uid(), text: r.text, done: false, routine: r.id });
     }
     extendMonthly();
+    extendWeekly();
     save();
   }
 
@@ -157,22 +164,52 @@
     delete bucket[date][bucket[date].length - 1].day;
     extendMonthly(); save(); renderAll();
   }
-  // Remove one month, or this one and everything after it. Earlier ones stay, but no longer repeat.
+  // Weekly items work the same way, with repeat: { every: "week", days, series } (days: 0 = Monday).
+  // Their tasks have no due date, so they don't crowd the deadline lists.
+  const isWeekly = (it) => !!it.repeat && it.repeat.every === "week";
+  const weekday = (k) => (fromKey(k).getDay() + 6) % 7;
+  const dayName = (d, style) => new Date(2024, 0, 1 + d).toLocaleDateString(undefined, { weekday: style }); // Jan 1 2024 was a Monday
+  const daysLabel = (days) => days.length === 7 ? "every day" : days.join() === "0,1,2,3,4" ? "weekdays" : days.map((d) => dayName(d, "short")).join(", ");
+  const repeatTag = (it) => `<span class="tag">↻ ${isWeekly(it) ? daysLabel(it.repeat.days) : "monthly"}</span>`;
+  function extendWeekly() {
+    const now = new Date(), end = keyOf(new Date(now.getFullYear() + 1, now.getMonth(), now.getDate()));
+    for (const bucket of [state.todos, state.events]) {
+      const last = {};
+      for (const [k, items] of Object.entries(bucket)) for (const it of items) {
+        if (isWeekly(it) && (!last[it.repeat.series] || k > last[it.repeat.series].k)) last[it.repeat.series] = { k, it };
+      }
+      for (const { k, it } of Object.values(last)) {
+        for (let date = addDays(k, 1); date <= end; date = addDays(date, 1)) {
+          if (!it.repeat.days.includes(weekday(date))) continue;
+          const copy = { id: `${it.repeat.series}-${date}`, text: it.text, repeat: { ...it.repeat } };
+          if (bucket === state.todos) copy.done = false; else copy.time = it.time || "";
+          (bucket[date] = bucket[date] || []).push(copy);
+        }
+      }
+    }
+  }
+  function addWeekly(bucket, date, days, item) {
+    const series = uid();
+    (bucket[date] = bucket[date] || []).push({ ...item, id: `${series}-${date}`, repeat: { every: "week", days, series } });
+    extendWeekly(); save(); renderAll();
+  }
+  // Remove one month or day, or this one and everything after it. Earlier ones stay, but no longer repeat.
   function deleteMonthly(bucket, date, item) {
     const drop = (k, test) => { bucket[k] = bucket[k].filter((x) => !test(x)); if (!bucket[k].length) delete bucket[k]; };
+    const weekly = isWeekly(item);
     const inSeries = (x) => x.repeat && x.repeat.series === item.repeat.series;
     openModal(`
       <h3>${esc(item.text)}</h3>
-      <p class="hint">This repeats every month. What should be deleted?</p>
+      <p class="hint">This repeats ${weekly ? `every week (${daysLabel(item.repeat.days)})` : "every month"}. What should be deleted?</p>
       <div class="modal-foot"><button class="btn" id="rm-cancel">Cancel</button>
-        <div><button class="btn" id="rm-one">Only this month</button> <button class="btn primary" id="rm-all">This and all later</button></div></div>`, (el) => {
+        <div><button class="btn" id="rm-one">Only this ${weekly ? "one" : "month"}</button> <button class="btn primary" id="rm-all">This and all later</button></div></div>`, (el) => {
       $("#rm-cancel", el).onclick = closeModal;
       $("#rm-one", el).onclick = () => { drop(date, (x) => x.id === item.id); save(); renderAll(); closeModal(); };
       $("#rm-all", el).onclick = () => {
         for (const k of Object.keys(bucket)) {
           if (k >= date) drop(k, inSeries); else for (const x of bucket[k]) if (inSeries(x)) delete x.repeat;
         }
-        save(); renderAll(); closeModal(); toast("Removed this one and all later months");
+        save(); renderAll(); closeModal(); toast(`Removed this one and all later ${weekly ? "ones" : "months"}`);
       };
     });
   }
@@ -295,7 +332,7 @@
   // calendar or task list. interpret() only works out what would happen; nothing changes until run().
   // Returns null (empty), { error }, or { kind, text, when?, run() } where run() may return a message.
   const commands = {}; // plugin id -> [{ examples, parse }]
-  const CORE_EXAMPLES = ["add dentist to my calendar Friday 3pm", "remind me to pay tuition Jan 5", "add stretch to my tasks every day", "add pay rent to my tasks on the 1st of every month"];
+  const CORE_EXAMPLES = ["add dentist to my calendar Friday 3pm", "remind me to pay tuition Jan 5", "add stretch to my tasks every day", "add gym to my calendar every Tuesday and Thursday at 5pm", "add pay rent to my tasks on the 1st of every month"];
   const relDay = (k) => k === todayKey() ? "Today" : k === addDays(todayKey(), 1) ? "Tomorrow" : fromKey(k).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 
   // Things people say that parseQuickAdd doesn't know: time ranges, "at 3", "the 5th".
@@ -327,6 +364,30 @@
     return { text: p.text.replace(/^x\s*/i, ""), date: p.kind === "event" || p.due ? p.date : null };
   };
 
+  // Pull a weekly repeat out of a sentence: "every Monday", "every Tuesday and Thursday", "on Mondays",
+  // "every weekday", "every Monday through Friday", "every week on Friday".
+  // Returns null, or { s: the rest, days } where days is empty when only "every week" was said.
+  const DAY_RE = "(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:days?)?\\b", FULL_DAY = "(?:mon|tues|wednes|thurs|fri|satur|sun)days?\\b", PLURAL_DAY = "(?:mon|tues|wednes|thurs|fri|satur|sun)days\\b";
+  const dayList = (day) => `${day}(?:\\s*(?:-|–|to\\b|through\\b|thru\\b)\\s*${day}|(?:\\s*(?:,\\s*and\\b|,|&|\\/|\\+|and\\b)\\s*(?:(?:every|each)\\s+)?${day})*)`;
+  function takeWeekly(s) {
+    const dayNo = (x) => ["mo", "tu", "we", "th", "fr", "sa", "su"].indexOf(x.slice(0, 2).toLowerCase());
+    let found = null;
+    const take = (re) => { s = s.replace(new RegExp(re, "i"), (all, d) => { found = d || "week"; return " "; }); return !!found; };
+    const REP = "(?:\\b(?:repeat(?:s|ing)?|on)\\s+)?", WEEK = "(?:\\b(?:every|each)\\s+week\\b|\\bweekly\\b(?=\\s*(?:$|,|\\d|(?:on|at|from|starting|beginning)\\b))|\\bweekly\\s+(?=" + FULL_DAY + "))"; // "weekly quiz" is a name, not a repeat
+    take(`${REP}\\b(?:every|each)\\s+(weekdays?\\b|weekends?\\b|${dayList(DAY_RE)})`) || take(`(?:\\bon\\s+)?\\b(weekdays\\b|weekends\\b|${dayList(PLURAL_DAY)})`);
+    if (found) s = s.replace(new RegExp(REP + WEEK, "i"), " ");
+    else if (take(REP + WEEK)) { found = null; take(`\\bon\\s+(${dayList(DAY_RE)})`) || take(`\\b(${dayList(FULL_DAY)})`); found = found || "week"; }
+    if (!found) return null;
+    let days = [];
+    if (/^weekday/i.test(found)) days = [0, 1, 2, 3, 4];
+    else if (/^weekend/i.test(found)) days = [5, 6];
+    else if (found !== "week") {
+      days = found.match(new RegExp(`\\b${DAY_RE}`, "gi")).map(dayNo);
+      if (/-|–|\b(to|through|thru)\b/i.test(found)) { const [a, b] = days; days = []; for (let d = a; ; d = (d + 1) % 7) { days.push(d); if (d === b) break; } }
+    }
+    return { s: s.replace(/^\s*to\s+/i, ""), days: [...new Set(days)].sort() };
+  }
+
   function interpretCore(s) {
     let kind = null, dest = null, m;
     // Where to: "... to my calendar", "... on the to-do list"
@@ -346,25 +407,44 @@
     }
     const daily = /\b(every\s?day|daily)\b/i.test(s);
     if (daily) s = s.replace(/\b(every\s?day|daily)\b/i, " ");
-    else if (/\bevery\s+(other|week|year|mon|tue|wed|thu|fri|sat|sun|\d)/i.test(s)) return { error: "Things can repeat every month, and tasks can repeat every day. Other repeats aren't available yet." };
+    const weekly = monthly || daily || /\b(?:every|each)\s+(?:other|first|second|third|fourth|last|\d)/i.test(s) ? null : takeWeekly(s);
+    if (weekly) s = weekly.s;
+    else if (/\b(?:every|each)\s+(other|first|second|third|fourth|last|week|year|mon|tue|wed|thu|fri|sat|sun|\d)/i.test(s)) return { error: "Things can repeat every week or every month, and tasks can repeat every day. Other repeats aren't available yet." };
 
-    const { s: tidy, until } = tidyWhen(s, kind !== "task");
+    let { s: tidy, until } = tidyWhen(s, kind !== "task");
+    if (weekly) {
+      const DATE = "(?:today|tonight|tomorrow|tmrw|tmr|next\\s+week|in\\s+\\d+\\s+(?:days?|weeks?)|(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\\.?\\s+\\d{1,2}|\\d{1,2}\\/\\d{1,2})";
+      if (new RegExp(`\\b(?:until|till?|through|thru|ending|ends)\\s+(?:on\\s+)?(?:${DATE}|${DAY_RE}|the\\s+end|(?:next\\s+)?(?:january|february|march|april|may|june|july|august|september|october|november|december)\\b)`, "i").test(tidy)) return { error: "Weekly repeats can't stop on a date yet. Leave that part out, then delete the later ones when it's over." };
+      const START = /\b(?:starting|beginning)(?:\s+(?:from|on))?\b/i, mdy = (k) => { const d = fromKey(k); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`; };
+      tidy = tidy.replace(new RegExp(`${START.source}\\s+(?:next\\s+|this\\s+)?(${DAY_RE})`, "i"), (all, d) => ` ${mdy(splitDate(d.slice(0, 3)).date)} `).replace(START, " ");
+      // With the days known, give parseQuickAdd a date, or it would read the SAT in "SAT prep" as Saturday.
+      if (weekly.days.length && !new RegExp(`\\b${DATE}`, "i").test(tidy)) tidy += ` ${mdy(todayKey())}`;
+    }
     const p = parseQuickAdd(tidy);
     if (!p) return { error: "What should I add?" };
     let text = p.text.replace(/^(an?|the)\s+(?=\S)/i, "");
     text = text[0].toUpperCase() + text.slice(1);
     if (daily) {
-      if (kind === "event" || p.kind === "event") return { error: "Calendar events can repeat every month, but not every day. Leave out the time to add it as a daily task." };
+      if (kind === "event" || p.kind === "event") return { error: "Calendar events can repeat on set days, but not every day. Try “every weekday”, or leave out the time to add it as a daily task." };
       return { kind: "Daily task", text, when: "Every day", run: () => {
         const r = { id: uid(), text }; state.routines.push(r); ensureToday(); renderAll();
         return `Added daily task: ${text}`;
       } };
+    }
+    let days, first = p.date; // weekly: the first matching day on or after the date given
+    if (weekly) {
+      days = weekly.days.length ? weekly.days : [weekday(p.date)];
+      while (!days.includes(weekday(first))) first = addDays(first, 1);
     }
     if (dest && dest.startsWith("deadline") && !p.due && p.kind !== "event") return { error: "When is it due? Add a date, like “Jan 20”." };
     if (dest && dest.startsWith("exam") && !/\b(exam|midterm|final|finals|test|quiz)\b/i.test(text)) text += " exam";
     // A time only fits on an event, unless they asked for the task list: then it stays in the text.
     if (kind === "event" || (p.kind === "event" && kind !== "task")) {
       const time = p.time || "", name = until ? `${text} (until ${until})` : text;
+      if (weekly) return { kind: "Calendar", text: name, when: `${daysLabel(days)}, ${fmtTime(time)} · from ${relDay(first)}`, run: () => {
+        addWeekly(state.events, first, days, { text: name, time });
+        return `Added to your calendar every week (${daysLabel(days)}) from ${relDay(first)}: ${name}`;
+      } };
       return { kind: "Calendar", text: name, when: `${relDay(p.date)}, ${fmtTime(time)}${monthly ? " · monthly" : ""}`, run: () => {
         if (monthly) { addMonthly(state.events, p.date, { text: name, time, day: lastDay ? 31 : 0 }); return `Added to your calendar every month from ${relDay(p.date)}: ${name}`; }
         (state.events[p.date] = state.events[p.date] || []).push({ id: uid(), text: name, time });
@@ -374,6 +454,10 @@
     }
     const due = p.kind === "event" ? p.date : p.due;
     if (p.kind === "event") text += ` (${fmtTime(p.time)})`;
+    if (weekly) return { kind: "Weekly task", text, when: `${daysLabel(days)} · from ${relDay(first)}`, run: () => {
+      addWeekly(state.todos, first, days, { text, done: false });
+      return `Added weekly task (${daysLabel(days)}) from ${relDay(first)}: ${text}`;
+    } };
     if (monthly) {
       const first = due || todayKey();
       return { kind: "Monthly task", text, when: `From ${relDay(first)}`, run: () => {
@@ -513,7 +597,7 @@
     const tk = todayKey();
     let tags = "";
     if (t.routine) tags += '<span class="tag">↻ daily</span>';
-    if (t.repeat) tags += '<span class="tag">↻ monthly</span>';
+    if (t.repeat) tags += repeatTag(t);
     if (t.due && t.due < tk && !t.done) tags += `<span class="tag overdue">overdue · ${shortDate(t.due)}</span>`;
     else if (t.carried && !t.due && !t.done) tags += `<span class="tag">from ${shortDate(t.from || tk)}</span>`;
     tags += srcTag(t);
@@ -529,7 +613,7 @@
     const events = (state.events[selected] || []).slice().sort((a, b) => (a.time || "").localeCompare(b.time || ""));
     $("#eventList").innerHTML = events.map((e) => `
       <li class="event" data-id="${e.id}">
-        <span class="t">${fmtTime(e.time)}</span><span class="n">${esc(e.text)}${e.repeat ? ' <span class="tag">↻ monthly</span>' : ""}${srcTag(e)}</span>
+        <span class="t">${fmtTime(e.time)}</span><span class="n">${esc(e.text)}${e.repeat ? " " + repeatTag(e) : ""}${srcTag(e)}</span>
         <span class="row-tools"><button class="icon-btn" data-act="del-event" title="Delete">${ICON.x}</button></span>
       </li>`).join("");
 
@@ -542,7 +626,7 @@
         <button class="check" data-act="toggle">${ICON.check}</button>
         <span class="txt">${esc(t.text)}${taskTags(t)}</span>
         <span class="row-tools">
-          <button class="icon-btn ${t.routine || t.repeat ? "on" : ""}" data-act="repeat" title="${t.repeat ? "Repeats every month" : "Repeat every day"}">${ICON.repeat}</button>
+          <button class="icon-btn ${t.routine || t.repeat ? "on" : ""}" data-act="repeat" title="${t.repeat ? `Repeats every ${isWeekly(t) ? "week" : "month"}` : "Repeat every day"}">${ICON.repeat}</button>
           <button class="icon-btn" data-act="del" title="Delete">${ICON.x}</button>
         </span>
       </li>`).join("") : `<li class="empty">Nothing planned. Add a task below.</li>`;

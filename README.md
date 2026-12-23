@@ -23,6 +23,7 @@ To see developer tools while you build plugins, add `--debug`. Only one copy run
 - **Tell DeskHub:** the box above Today takes plain sentences and shows what it will do before you press Enter. Click it to see examples.
   - Calendar and tasks: `add dentist to my calendar Friday 3pm`, `remind me to pay tuition Jan 5`, `add stretch to my tasks every day`.
   - Monthly: `add pay rent to my tasks on the 1st of every month`, `add club meeting to my calendar every month on the 5th at 6pm`. Items are made a year ahead. Deleting one asks whether to remove only that month or all later ones too.
+  - Weekly: `add gym to my calendar every Tuesday and Thursday at 5pm`, `add take out trash to my tasks every Monday`, `add standup to my calendar every weekday at 9am starting Jan 12`. These are also made a year ahead and delete the same way. A missed weekly task moves to today only until its next one arrives.
   - Plugins: `add Spotify $11.99 a month to my subscriptions, renews Jan 3`, `note: ask about the lab`, `add MATH 152 to my classes in BLOC 164`, `log 30 minutes of MATH 151`, `start a 45 minute focus session`, `pin FAFSA as my deadline`, `set the weather to Austin`.
   - "My calendar" is DeskHub's own calendar. Nothing is sent to Google Calendar.
 - **Add box:** type `Buy milk` to add a task. Type `3pm Dentist` or `14:30 Standup` to add an event.
