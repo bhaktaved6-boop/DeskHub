@@ -49,8 +49,8 @@ def _cpu_percent():
     return pct
 
 
-def _charge_watts():
-    """Watts flowing into the battery, or None when it isn't charging or doesn't say.
+def _battery_watts():
+    """Watts flowing into the battery (negative = draining), or None when idle or unknown.
 
     This is not the charger's rating: Windows has no general way to read that,
     and power the PC itself is using isn't counted.
@@ -60,8 +60,8 @@ def _charge_watts():
     if ctypes.windll.powrprof.CallNtPowerInformation(
             5, None, 0, ctypes.byref(state), ctypes.sizeof(state)):
         return None
-    # Rate is in mW. An unknown rate comes back as 0 or a large negative number.
-    if not state.Charging or state.Rate <= 0:
+    # Rate is in mW. An unknown rate comes back as 0 or 0x80000000.
+    if state.Rate in (0, -2**31) or (state.Rate > 0 and not state.Charging):
         return None
     return round(state.Rate / 1000, 1)
 
@@ -74,6 +74,8 @@ def stats(_args):
     k32.GetSystemPowerStatus(ctypes.byref(power))
     disk = shutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\")
     battery = power.BatteryLifePercent & 0xFF
+    plugged_in = power.ACLineStatus == 1
+    watts = _battery_watts()
     return {
         "cpu": _cpu_percent(),
         "mem": mem.dwMemoryLoad,
@@ -82,8 +84,10 @@ def stats(_args):
         "disk": round(100 * disk.used / disk.total),
         "diskFreeGb": round(disk.free / 2**30),
         "battery": None if battery == 255 else battery,
-        "charging": power.ACLineStatus == 1,
-        "chargeWatts": _charge_watts(),
+        "charging": plugged_in,
+        "chargeWatts": watts if watts and watts > 0 else None,
+        # Plugged in, but the PC uses more than the charger supplies
+        "drainWatts": -watts if plugged_in and watts and watts < 0 else None,
         "uptimeHours": round(k32.GetTickCount64() / 3_600_000, 1),
     }
 
