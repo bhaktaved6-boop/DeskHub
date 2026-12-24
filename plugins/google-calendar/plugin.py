@@ -88,7 +88,13 @@ def _load():
 def _save(st):
     tmp = FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(st, indent=2), encoding="utf-8")
-    os.replace(tmp, FILE)
+    for tries_left in range(19, -1, -1):  # OneDrive or a virus scanner can hold the file for a moment
+        try:
+            return os.replace(tmp, FILE)
+        except PermissionError:
+            if not tries_left:
+                raise
+            time.sleep(0.1)
 
 
 def _drop(payload):
@@ -244,7 +250,7 @@ def sync(force=False):
                 _send(st, ops, events)
                 st["lastSent"] = time.time()
             st["error"] = ""
-            _seen_mtime, _retry_at, _fails = mtime, 0, 0
+            _retry_at, _fails = 0, 0
         except Exception as e:
             if not isinstance(e, Problem):
                 _hub.log("unexpected error:", repr(e))
@@ -255,6 +261,7 @@ def sync(force=False):
             _retry_at = time.time() + min(1800, 30 * 2 ** min(_fails, 6))
         _save(st)
         _mirror(st, state)
+        _seen_mtime = mtime  # last, so anything that failed above is done again on the next check
     _hub.emit("changed")
 
 
