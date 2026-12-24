@@ -124,7 +124,7 @@ def teardown():                       # optional, runs before reload
   - Events have no end time in DeskHub, so they last an hour in Google unless you typed a range like `3-5pm`.
   - When a sync reads these events back from Google, DeskHub recognises them by the Google event id inside the item's `id`, so use ids like `gcal-<event id>`. A matching title, date and time is also treated as the same event. Changes made in Google are copied onto the event you already have.
   - The link and key are encrypted in `data/google_calendar.json`. To cut off access, delete the script at script.google.com.
-- **System:** shows CPU, memory, disk and battery use. While the battery is charging it also shows the watts going into it, on laptops that report this. It warns you about low battery and offers a "Clean temp files" action for automations.
+- **System:** shows CPU, memory, disk and battery use. While the battery is charging it also shows the watts going into it, and if the battery drains while plugged in it shows the watts being lost, on laptops that report this. It warns you about low battery and offers a "Clean temp files" action for automations.
 - **Quick Notes:** a scratchpad that saves on its own.
 
 Your data is stored in `data/state.json` and `data/plugin_data.json`. Errors are logged to `data/deskhub.log`.
