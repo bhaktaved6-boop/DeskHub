@@ -1771,6 +1771,15 @@
       e.preventDefault(); editShortcut(state.shortcuts.find((x) => x.id === b.dataset.pin));
     };
 
+    // Right-clicking the wallpaper (anywhere that isn't a card, the dock or an open panel) opens the Windows desktop menu
+    document.addEventListener("contextmenu", (e) => {
+      if (PHONE || !hasPy() || !window.pywebview.api.desktop_menu) return; // missing until DeskHub restarts after an update
+      if (!e.target.matches("html, body, .stage, .col, .plugin-col") && !e.target.closest(".clock")) return;
+      e.preventDefault();
+      closeDropdowns();
+      api.desktop_menu();
+    });
+
     // automations
     $("#newAutoBtn").onclick = () => editAutomation(null);
     $("#autoList").onclick = async (e) => {
