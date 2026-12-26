@@ -35,6 +35,7 @@ To see developer tools while you build plugins, add `--debug`. Only one copy run
   - Make subfolders such as `Games` or `Work` to group the drawer.
   - **Pinned** shortcuts are ones you add by hand. Right-click one to edit it.
   - Settings → *Put shortcuts back on the desktop* undoes all of this.
+- **Desktop menu:** right-click the wallpaper or the clock to get the normal Windows desktop menu (View, New, Display settings and so on).
 - **Automations:** each automation runs steps at a set time, every N minutes, or when DeskHub starts. A step can open something, run a shortcut, notify you, add a task, run a command, or call a plugin action.
 - **Glass:** Settings has a slider for how much of the wallpaper shows through the cards, plus accent colors. The rainbow circle opens a color wheel for any color, and the picture circle matches your wallpaper.
 
