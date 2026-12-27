@@ -47,6 +47,8 @@ user32.GetForegroundWindow.restype = wt.HWND
 user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
 user32.SetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_ssize_t]
 user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+user32.GetAncestor.restype = wt.HWND
+user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
 
 
 def log(*parts):
@@ -134,6 +136,26 @@ def set_desktop_icons(show):
         if dv:
             user32.SendMessageW(dv, 0x0111, 0x7402, 0)  # WM_COMMAND, toggle icons
     return desktop_icons_visible()
+
+
+def show_desktop_menu():
+    """Open the normal Windows desktop menu at the mouse, by passing the right-click on to the desktop."""
+    dv = _desktop_defview()
+    if not dv:
+        return False
+    lv = user32.FindWindowExW(dv, None, "SysListView32", None)
+    # The icon list takes desktop clicks. When icons are hidden, the window behind it does.
+    target = lv if lv and user32.IsWindowVisible(lv) else dv
+    pt = wt.POINT()
+    if not user32.GetCursorPos(ctypes.byref(pt)):
+        return False
+    user32.ScreenToClient(wt.HWND(target), ctypes.byref(pt))
+    pos = (pt.y & 0xFFFF) << 16 | (pt.x & 0xFFFF)
+    # The desktop must be in front, or the menu stays open when you click away from it.
+    user32.SetForegroundWindow(wt.HWND(user32.GetAncestor(wt.HWND(dv), 2)))  # GA_ROOT
+    user32.PostMessageW(target, 0x0204, 0x0002, pos)  # WM_RBUTTONDOWN, MK_RBUTTON
+    user32.PostMessageW(target, 0x0205, 0, pos)  # WM_RBUTTONUP
+    return True
 
 
 def desktop_dirs():
@@ -850,6 +872,9 @@ class Api:
 
     def set_desktop_icons(self, show):
         return set_desktop_icons(show)
+
+    def desktop_menu(self):
+        return show_desktop_menu()
 
     def startup_enabled(self):
         return startup_file().exists()
